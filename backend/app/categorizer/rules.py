@@ -327,12 +327,12 @@ def has_keyword(keyword: str, text: str) -> bool:
 MATCHING_VERSION = 2
 
 # Many restaurants are called "Hotel ...": below this many rupees it's a meal, not a stay
-HOTEL_MEAL_BELOW = 1000
+HOTEL_MEAL_BELOW = 4000
 
 
 def rules_fingerprint() -> str:
     """Changes whenever the rules do"""
-    rules = json.dumps([MATCHING_VERSION, CATEGORY_RULES], sort_keys=True)
+    rules = json.dumps([MATCHING_VERSION, HOTEL_MEAL_BELOW, CATEGORY_RULES], sort_keys=True)
     return hashlib.sha256(rules.encode('utf-8')).hexdigest()[:12]
 
 

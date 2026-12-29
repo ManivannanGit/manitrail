@@ -184,37 +184,56 @@ function ChangeCard({ transactions, mode, range, onFocus }) {
 const SHOWN_MERCHANTS = 7;
 
 function MerchantList({ detail, category }) {
-  const shown = detail.merchants.slice(0, SHOWN_MERCHANTS);
+  const [showAll, setShowAll] = useState(false);
+  const shown = showAll ? detail.merchants : detail.merchants.slice(0, SHOWN_MERCHANTS);
   const rest = detail.merchants.slice(SHOWN_MERCHANTS);
   const restTotal = rest.reduce((s, m) => s + m.total, 0);
   const top = detail.merchants[0]?.total || 1;
 
   return (
-    <ul className="flex flex-col divide-y divide-line/60">
-      {shown.map((m) => (
-        <li key={m.name} className="flex flex-col gap-1.5 py-2.5">
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="min-w-0 truncate text-sm font-medium text-ink">{m.name}</span>
-            <span className="shrink-0 text-[13px] font-semibold tabular-nums text-ink">{formatINR(m.total)}</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="h-1.5 flex-1 rounded-full bg-track" aria-hidden="true">
-              <span className={cn('block h-full rounded-full', categoryBg(category))} style={{ width: `${(m.total / top) * 100}%` }} />
-            </span>
-            <span className="shrink-0 text-right text-xs tabular-nums text-ink-faint sm:w-40">
-              {m.count} payment{m.count === 1 ? '' : 's'}
-              {m.count > 1 && ` · avg ${formatINR(m.total / m.count)}`}
-            </span>
-          </div>
-        </li>
-      ))}
+    <>
+      <ul
+        aria-label={`${category} merchants`}
+        tabIndex={showAll ? 0 : undefined}
+        className={cn('flex flex-col divide-y divide-line/60', showAll && 'max-h-[28rem] overflow-y-auto pr-3')}
+      >
+        {shown.map((m) => (
+          <li key={m.name} className="flex flex-col gap-1.5 py-2.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 truncate text-sm font-medium text-ink">{m.name}</span>
+              <span className="shrink-0 text-[13px] font-semibold tabular-nums text-ink">{formatINR(m.total)}</span>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="h-1.5 flex-1 rounded-full bg-track" aria-hidden="true">
+                <span className={cn('block h-full rounded-full', categoryBg(category))} style={{ width: `${(m.total / top) * 100}%` }} />
+              </span>
+              <span className="shrink-0 text-right text-xs tabular-nums text-ink-faint sm:w-40">
+                {m.count} payment{m.count === 1 ? '' : 's'}
+                {m.count > 1 && ` · avg ${formatINR(m.total / m.count)}`}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
       {rest.length > 0 && (
-        <li className="flex items-baseline justify-between gap-3 py-2.5 text-sm text-ink-muted">
-          <span>{rest.length} more merchant{rest.length === 1 ? '' : 's'}</span>
-          <span className="text-[13px] tabular-nums">{formatINR(restTotal)}</span>
-        </li>
+        <button
+          type="button"
+          onClick={() => setShowAll((v) => !v)}
+          aria-expanded={showAll}
+          className="flex w-full items-baseline justify-between gap-3 border-t border-line/60 py-2.5 text-left text-[13px] font-semibold text-accent transition-colors duration-fast hover:text-accent-hover"
+        >
+          <span className="inline-flex items-center gap-1">
+            {showAll ? 'Show fewer' : `Show ${rest.length} more merchant${rest.length === 1 ? '' : 's'}`}
+            <ChevronDown
+              className={cn('size-3.5 self-center transition-transform duration-fast', showAll && 'rotate-180')}
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+          </span>
+          {!showAll && <span className="font-normal tabular-nums text-ink-muted">{formatINR(restTotal)}</span>}
+        </button>
       )}
-    </ul>
+    </>
   );
 }
 
@@ -276,7 +295,7 @@ function FocusCard({ transactions, periodTransactions, range, label, category, o
             <p className="py-8 text-center text-sm text-ink-muted">No {category} spending in {label}.</p>
           ) : (
             <>
-              <MerchantList detail={detail} category={category} />
+              <MerchantList key={`${category} ${label}`} detail={detail} category={category} />
               <p className="border-t border-line pt-3 text-[13px] text-ink-muted">
                 {detail.count} payment{detail.count === 1 ? '' : 's'}, {formatINR(detail.total / detail.count)} on average.
                 Largest: <span className="font-semibold tabular-nums text-ink">{formatINR(Math.abs(detail.largest.amount))}</span> at{' '}

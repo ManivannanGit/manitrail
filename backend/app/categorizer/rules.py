@@ -324,13 +324,23 @@ def has_keyword(keyword: str, text: str) -> bool:
 
 
 # Raise this when the matching below changes, so stored payments are sorted again
-MATCHING_VERSION = 1
+MATCHING_VERSION = 2
+
+# Many restaurants are called "Hotel ...": below this many rupees it's a meal, not a stay
+HOTEL_MEAL_BELOW = 1000
 
 
 def rules_fingerprint() -> str:
     """Changes whenever the rules do"""
     rules = json.dumps([MATCHING_VERSION, CATEGORY_RULES], sort_keys=True)
     return hashlib.sha256(rules.encode('utf-8')).hexdigest()[:12]
+
+
+def _is_hotel_meal(text: str, amount: float) -> bool:
+    """A small payment to a "Hotel ..." with nothing else about it that says travel (lodge, resort, OYO)"""
+    return 0 < amount < HOTEL_MEAL_BELOW and has_keyword('hotel', text) and not any(
+        has_keyword(k, text) for k in CATEGORY_RULES['Travel & Stays']['keywords'] if k != 'hotel'
+    )
 
 
 def is_google_play(text: str) -> bool:
@@ -458,6 +468,9 @@ def categorize_transaction(
             best_score = score
             best_category = category
             best_match_info = match_info
+
+    if best_category == 'Travel & Stays' and _is_hotel_meal(f'{merchant_lower} {narration_lower}', amount):
+        return 'Food & Dining'
 
     # Return best match or default to Other
     if best_category:

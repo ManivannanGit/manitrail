@@ -26,6 +26,15 @@ def test_whole_words(name, expected):
     assert category(name) == expected
 
 
+@pytest.mark.parametrize('name, amount, expected', [
+    ('Hotel Annapoorna', 120, 'Food & Dining'), ('Hotel Annapoorna', 999.99, 'Food & Dining'),
+    ('Hotel Annapoorna', 1000, 'Travel & Stays'), ('Hotel Annapoorna', 4500, 'Travel & Stays'),
+    ('Hotel Park Lodge', 800, 'Travel & Stays'), ('OYO Hotel Stay', 800, 'Travel & Stays'), ('Hotels.com', 800, 'Travel & Stays'),
+])
+def test_small_hotel_payments_are_meals(name, amount, expected):
+    assert category(name, amount) == expected
+
+
 def test_stored_rows_are_sorted_again(tmp_path, monkeypatch):
     monkeypatch.setattr(database, 'DB_PATH', tmp_path / 'test.db')
     monkeypatch.setattr(database, '_sample_on', False)

@@ -291,6 +291,10 @@ for _category, _extra in LOCAL_RULES.items():
         CATEGORY_RULES[_category].setdefault(_key, []).extend(_extra.get(_key, []))
 
 
+def is_google_play(text: str) -> bool:
+    return re.search(r'google\s*play', text, re.IGNORECASE) is not None
+
+
 def categorize_transaction(
     merchant: str,
     narration: str,
@@ -337,6 +341,10 @@ def categorize_transaction(
     # 1. ATM withdrawal (highest priority)
     if merchant == 'ATM Withdrawal' or transaction_type == 'atm':
         return 'ATM Withdrawal'
+
+    # Google Play reads like a person's name, and its small payments like snacks, to the checks below
+    if txn_type == 'debit' and is_google_play(f'{merchant} {narration}'):
+        return 'Software & AI'
 
     # 2. Smart P2P vs Business Detection
     # Check if this is actually a small business/vendor using PAYTMQR

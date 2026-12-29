@@ -13,7 +13,7 @@ from datetime import datetime
 from .database import get_connection, active_db_path, row_hash, upi_hash, INVESTMENT_CATEGORY
 from .money import to_paise
 from .transfers import relink
-from .categorizer.rules import categorize_transaction
+from .categorizer.rules import categorize_transaction, is_google_play
 from .categorizer.learning import get_learned_category, load_learned_merchants
 from .parser.merchant import detect_transaction_type, is_p2p_transfer
 
@@ -252,6 +252,21 @@ def _rekey_rows(cursor) -> str:
     return f"{rekeyed} rows given a new identity, {found['transfers']} transfers found"
 
 
+def _google_play_to_software(cursor) -> str:
+    """Google Play payments the rules filed elsewhere; categories set by the user or AI stay"""
+    load_learned_merchants()  # startup only loads them after the migrations
+    rows = cursor.execute("""
+        SELECT id, merchant, narration FROM transactions
+        WHERE txn_type = 'debit' AND category_source = 'rule' AND category <> 'Software & AI'
+    """).fetchall()
+    ids = [
+        (r["id"],) for r in rows
+        if is_google_play(f"{r['merchant']} {r['narration']}") and not get_learned_category(r["merchant"])
+    ]
+    cursor.executemany("UPDATE transactions SET category = 'Software & AI' WHERE id = ?", ids)
+    return f"{len(ids)} Google Play payments moved to Software & AI"
+
+
 MIGRATIONS = [
     ("money_in_paise_v1", _money_in_paise),
     ("recategorize_investments_v1", _recategorize_investments),
@@ -259,6 +274,7 @@ MIGRATIONS = [
     ("category_source_v1", _backfill_category_source),
     ("upi_ids_v1", _backfill_upi_ids),
     ("row_identity_v1", _rekey_rows),
+    ("google_play_v1", _google_play_to_software),
 ]
 
 

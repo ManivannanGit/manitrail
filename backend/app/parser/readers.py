@@ -38,7 +38,7 @@ NO_TRANSACTIONS = (
 
 
 class UnrecognisedStatement(ValueError):
-    """The file isn't a statement RupeeTrail can read; the message is shown to the user"""
+    """The file isn't a statement ManiTrail can read; the message is shown to the user"""
 
 
 class PasswordNeeded(UnrecognisedStatement):
@@ -48,11 +48,11 @@ class PasswordNeeded(UnrecognisedStatement):
 NEEDS_PASSWORD = "This PDF is password-protected. Enter its password to read it."
 WRONG_PASSWORD = "That password doesn't open this PDF. Check it and try again."
 LOCKED_EXCEL = (
-    "This Excel file is password-protected, which RupeeTrail can't open. Save a copy without the "
+    "This Excel file is password-protected, which ManiTrail can't open. Save a copy without the "
     "password in Excel (File, Info, Protect Workbook), or use the PDF version."
 )
 SCANNED = (
-    "This PDF is a scan or a photo: it has pictures of pages but no text to read. RupeeTrail doesn't "
+    "This PDF is a scan or a photo: it has pictures of pages but no text to read. ManiTrail doesn't "
     "guess at scans. Download the statement from your bank's website or app instead."
 )
 
@@ -211,7 +211,7 @@ def _pick(sample: str, file_type: str) -> Reader:
         if file_type in reader.file_types and reader.detect(squashed):
             return reader
     raise UnrecognisedStatement(
-        f"This doesn't look like a statement RupeeTrail can read. It reads {SUPPORTED}."
+        f"This doesn't look like a statement ManiTrail can read. It reads {SUPPORTED}."
     )
 
 

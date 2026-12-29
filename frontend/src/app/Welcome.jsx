@@ -26,7 +26,7 @@ const STEPS = [
 const OUTLINE_BUTTON =
   'inline-flex items-center justify-center gap-2 self-start rounded-control border border-line bg-surface px-4 py-2.5 text-[13px] font-semibold text-accent transition-colors duration-fast hover:border-accent hover:bg-accent-soft disabled:opacity-60';
 
-// First screen when there are no transactions: what RupeeTrail does, how to get a statement
+// First screen when there are no transactions: what ManiTrail does, how to get a statement
 // in, and a way to look around with made-up data first.
 export default function Welcome({ onFile }) {
   const { trySample } = useData();
@@ -51,7 +51,7 @@ export default function Welcome({ onFile }) {
       <section className="relative overflow-hidden rounded-card bg-sidebar px-6 py-9 text-sidebar-ink md:px-10 md:py-12">
         <DashedTrail className="rt-ambient hidden md:block" />
         <div className="relative flex max-w-2xl flex-col gap-3">
-          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-sidebar-muted">Welcome to RupeeTrail</p>
+          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-sidebar-muted">Welcome to ManiTrail</p>
           <h1 className="font-display text-[32px] font-semibold leading-[1.1] tracking-tight md:text-[42px]">
             See where your money went.
           </h1>

@@ -63,7 +63,7 @@ export default function ReportHeader({ onUpload, period = true, railSide = null 
           >
             <img src="/logo.svg" alt="" className="size-9 shrink-0 md:size-10" />
             <span className="flex flex-col whitespace-nowrap">
-              <span className="font-display text-xl font-bold leading-tight tracking-tight text-ink md:text-2xl">RupeeTrail</span>
+              <span className="font-display text-xl font-bold leading-tight tracking-tight text-ink md:text-2xl">ManiTrail</span>
               <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-faint">Local. Private. Yours.</span>
             </span>
             <span className="sr-only">, back to the report</span>

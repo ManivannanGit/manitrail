@@ -52,7 +52,7 @@ for _name in ("pdfminer", "pdfplumber", "python_multipart", "multipart"):
 
 # Initialize FastAPI app
 app = FastAPI(
-    title="RupeeTrail API",
+    title="ManiTrail API",
     description="Local-first money tracking from Indian bank statements",
     version=__version__,
     # FastAPI's documentation pages load their scripts from a CDN
@@ -83,7 +83,7 @@ storage.ensure_dirs()
 @app.on_event("startup")
 async def startup_event():
     """Initialize database on startup"""
-    logger.info("Starting RupeeTrail API")
+    logger.info("Starting ManiTrail API")
     init_db()
     run_migrations()
     storage.clear_incoming()
@@ -94,7 +94,7 @@ async def startup_event():
 async def root():
     """Root endpoint"""
     return {
-        "app": "RupeeTrail",
+        "app": "ManiTrail",
         "version": __version__,
         "status": "running"
     }

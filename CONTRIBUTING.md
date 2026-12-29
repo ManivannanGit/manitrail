@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. A few things keep RupeeTrail simple to work on.
+Thanks for helping. A few things keep ManiTrail simple to work on.
 
 ## Never share a real statement
 

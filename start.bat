@@ -1,5 +1,5 @@
 @echo off
-REM RupeeTrail: double-click to start. Developers: dev.bat
+REM ManiTrail: double-click to start. Developers: dev.bat
 cd /d "%~dp0"
 where py >nul 2>&1
 if %errorlevel%==0 (

@@ -47,7 +47,7 @@ export default function SettingsPage() {
   const { info } = storage;
   return (
     <>
-      <PageHeader title="Settings" subtitle="RupeeTrail runs entirely on your computer" />
+      <PageHeader title="Settings" subtitle="ManiTrail runs entirely on your computer" />
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Section icon={HardDrive} title="Your data">
           <div className="mt-2">

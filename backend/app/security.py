@@ -32,7 +32,7 @@ def _hostname(netloc: str) -> str:
 def refusal(host: str, origin: str, allowed_origins) -> str:
     """Why a request isn't allowed, or '' if it is"""
     if _hostname(host) not in LOCAL_NAMES:
-        return "RupeeTrail only answers on this computer (localhost)."
+        return "ManiTrail only answers on this computer (localhost)."
     if origin and origin not in allowed_origins and origin != f"http://{host}":
         return "This request came from another website, so it was refused."
     return ""

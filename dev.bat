@@ -1,5 +1,5 @@
 @echo off
-REM RupeeTrail for developers: the API with auto-reload plus Vite's live screens
+REM ManiTrail for developers: the API with auto-reload plus Vite's live screens
 cd /d "%~dp0"
 REM Development always uses a throwaway data folder, never the real one
 set "RUPEETRAIL_DATA_DIR=%TEMP%\rupeetrail-dev-data"

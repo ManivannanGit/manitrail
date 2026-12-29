@@ -1,7 +1,7 @@
 """
 Database Module
 
-SQLite database operations for RupeeTrail
+SQLite database operations for ManiTrail
 """
 
 import sqlite3

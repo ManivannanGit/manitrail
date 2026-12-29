@@ -4,7 +4,7 @@ Make the download people get from GitHub Releases
 
     python scripts/make_release.py
 
-Builds the screens, then zips what running RupeeTrail needs into release/rupeetrail-<version>.zip:
+Builds the screens, then zips what running ManiTrail needs into release/rupeetrail-<version>.zip:
 the launchers, the backend, the built screens (frontend/dist) and the README, licence and
 privacy note. Files come from `git ls-files`, so nothing untracked or ignored (data/, .env,
 rules_local.py, venv) can get in. The frontend source is left out on purpose: without it,

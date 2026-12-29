@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Start RupeeTrail
+Start ManiTrail
 
     python start.py              run it (sets itself up the first time)
     python start.py --port 5180  the same on another port
@@ -49,7 +49,7 @@ def fail(msg):
 def check_python():
     low, high = SUPPORTED
     if sys.version_info[:2] < low:
-        fail(f"RupeeTrail needs Python {low[0]}.{low[1]} or newer; this is {sys.version.split()[0]}.")
+        fail(f"ManiTrail needs Python {low[0]}.{low[1]} or newer; this is {sys.version.split()[0]}.")
     if sys.version_info[:2] > high:
         say(f"  Note: tested with Python up to {high[0]}.{high[1]}; this is {sys.version.split()[0]}. "
             "If installing fails, install Python 3.14.")
@@ -65,16 +65,16 @@ def make_venv():
     """A fresh backend/venv. Ubuntu and Debian leave venv out of Python unless python3-venv is
     installed, and a failed try leaves a half-made venv, so that's cleared either way."""
     shutil.rmtree(VENV, ignore_errors=True)
-    say("Setting up Python for RupeeTrail (first time only)...")
+    say("Setting up Python for ManiTrail (first time only)...")
     try:
         venv.create(VENV, with_pip=True)
     except (Exception, SystemExit):  # Debian's venv exits rather than raising
         pass
     if not has_pip():
         shutil.rmtree(VENV, ignore_errors=True)
-        fail("This Python can't set up the environment RupeeTrail runs in.\n"
+        fail("This Python can't set up the environment ManiTrail runs in.\n"
              "  On Ubuntu or Debian, install it with:  sudo apt install python3-venv\n"
-             "  and then start RupeeTrail again.")
+             "  and then start ManiTrail again.")
 
 
 def python_env(requirements):
@@ -87,7 +87,7 @@ def python_env(requirements):
         return
     if not has_pip():  # not made yet, or left half-made by a failed first start
         make_venv()
-    say("Installing what RupeeTrail needs (a few minutes the first time)...")
+    say("Installing what ManiTrail needs (a few minutes the first time)...")
     result = subprocess.run(
         [str(VENV_PYTHON), "-m", "pip", "install", "--disable-pip-version-check", "-q", "-r", requirements.name],
         cwd=BACKEND,
@@ -187,7 +187,7 @@ def run(port):
     url = f"http://localhost:{port}"
     if port_in_use(port):
         if health(port, "/api/health"):
-            say(f"RupeeTrail is already running. Opening {url}")
+            say(f"ManiTrail is already running. Opening {url}")
             webbrowser.open(url)
             return
         fail(f"Another program is using port {port}. Close it, or start with --port and another number.")
@@ -196,18 +196,18 @@ def run(port):
     python_env(BACKEND / "requirements.txt")
     screens()
 
-    say("Starting RupeeTrail...")
+    say("Starting ManiTrail...")
     server = uvicorn("app.server:app", port, "WARNING", "--log-level", "warning")
     try:
         if not wait_for(port, "/api/health", server):
             stop(server)
-            fail("RupeeTrail didn't start (see above).")
-        say(f"\n  RupeeTrail is running at {url}")
+            fail("ManiTrail didn't start (see above).")
+        say(f"\n  ManiTrail is running at {url}")
         say("  Your data stays on your computer. Close this window or press Ctrl+C to stop.\n")
         webbrowser.open(url)
         server.wait()
     except KeyboardInterrupt:
-        say("\nStopping RupeeTrail...")
+        say("\nStopping ManiTrail...")
     finally:
         stop(server)
 
@@ -215,7 +215,7 @@ def run(port):
 def run_dev():
     for port in (DEV_API_PORT, PORT):
         if port_in_use(port):
-            fail(f"Port {port} is in use (RupeeTrail already running?). Stop it first.")
+            fail(f"Port {port} is in use (ManiTrail already running?). Stop it first.")
 
     check_python()
     python_env(BACKEND / "requirements-dev.txt")
@@ -236,7 +236,7 @@ def run_dev():
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Start RupeeTrail")
+    parser = argparse.ArgumentParser(description="Start ManiTrail")
     parser.add_argument("--dev", action="store_true", help="developer mode: live-reloading screens and API")
     parser.add_argument("--port", type=int, default=PORT, help=f"the port to open it on (default {PORT})")
     args = parser.parse_args()

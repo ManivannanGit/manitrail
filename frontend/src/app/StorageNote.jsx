@@ -16,7 +16,7 @@ export function StorageFacts({ info, file = false, onSettings }) {
   return (
     <ul className="flex list-disc flex-col gap-1 pl-4 text-xs leading-relaxed text-ink-muted marker:text-ink-faint">
       <li>
-        Everything happens on your computer. RupeeTrail opens in your browser, but reading statements and saving your data
+        Everything happens on your computer. ManiTrail opens in your browser, but reading statements and saving your data
         happen here too. Nothing goes online.
       </li>
       <li>

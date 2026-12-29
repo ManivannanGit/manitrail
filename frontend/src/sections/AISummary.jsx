@@ -416,7 +416,7 @@ export function AIAnalysis() {
     return (
       <Card aria-labelledby="ai-off-title" className="relative overflow-hidden">
         <CurveCorner className="stroke-accent/35" />
-        <CardHeader band id="ai-off-title" title="AI is off" icon={Sparkles} subtitle="Everything else in RupeeTrail works without it" />
+        <CardHeader band id="ai-off-title" title="AI is off" icon={Sparkles} subtitle="Everything else in ManiTrail works without it" />
         <p className="max-w-2xl text-sm text-ink-muted">
           With Ollama running on your computer, the AI writes a short read of
           each period: what went well, what to watch, and ways to save, with one-click budgets.

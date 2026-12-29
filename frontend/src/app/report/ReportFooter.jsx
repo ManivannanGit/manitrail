@@ -9,7 +9,7 @@ export default function ReportFooter() {
         <span className="flex items-center gap-3">
           <Logo showWordmark={false} className="opacity-80 [&_img]:size-5" />
           <span>
-            <b className="font-semibold text-ink-muted">RupeeTrail</b> · Local. Private. Yours.
+            <b className="font-semibold text-ink-muted">ManiTrail</b> · Local. Private. Yours.
           </span>
         </span>
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -18,7 +18,7 @@ export default function ReportFooter() {
             Stored only on your computer
           </span>
           <span aria-hidden="true">·</span>
-          <span>© {new Date().getFullYear()} RupeeTrail</span>
+          <span>© {new Date().getFullYear()} ManiTrail</span>
         </span>
       </div>
       <p className="mx-auto max-w-[1440px] pb-6 text-xs text-ink-faint">

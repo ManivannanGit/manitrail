@@ -1,5 +1,5 @@
 """
-Where RupeeTrail keeps things on this computer, and what happens to statement files.
+Where ManiTrail keeps things on this computer, and what happens to statement files.
 
 Everything lives in one data folder: the database, its backups, the settings file and, only if
 the user asks for it, copies of imported statements. Nothing here talks to the network.

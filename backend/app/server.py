@@ -1,5 +1,5 @@
 """
-RupeeTrail as users run it: one program on one address
+ManiTrail as users run it: one program on one address
 
 The built screens (frontend/dist, made by `npm run build`) are served from /, and the API from
 /api. Paths like /recurring are both a screen and an API route, hence the prefix. While
@@ -18,7 +18,7 @@ from .storage import APP_DIR
 
 DIST_DIR = (APP_DIR / "frontend" / "dist").resolve()
 
-app = FastAPI(title="RupeeTrail", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="ManiTrail", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/api", api)
 app.add_middleware(LocalOnly)
 

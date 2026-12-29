@@ -3,7 +3,8 @@ Personal categorisation rules: local shops and people you pay.
 
 Copy this file to rules_local.py (gitignored) and add your own entries.
 They are merged into CATEGORY_RULES in rules.py when the app starts.
-Categories must already exist in rules.py.
+Categories must already exist in rules.py. Payments already imported are sorted again at the next start,
+except where you chose the category yourself.
 
 - keywords: matched in the merchant name or narration (lowercase); up to 4 letters, only as a whole word
 - merchants: matched against the whole cleaned merchant name

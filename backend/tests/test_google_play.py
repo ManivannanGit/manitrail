@@ -31,7 +31,7 @@ def db(tmp_path, monkeypatch):
     migrations.run_migrations()
     conn = database.get_connection()
     with conn:
-        conn.execute("DELETE FROM app_meta WHERE key IN ('google_play_v1', 'whole_word_keywords_v1')")
+        conn.execute("DELETE FROM app_meta WHERE key = 'google_play_v1' OR key LIKE 'rules_%'")
     conn.close()
     yield database
     learning._learned_merchants_cache.clear()

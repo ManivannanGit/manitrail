@@ -13,7 +13,7 @@ from datetime import datetime
 from .database import get_connection, active_db_path, row_hash, upi_hash, INVESTMENT_CATEGORY
 from .money import to_paise
 from .transfers import is_self_transfer, relink
-from .categorizer.rules import categorize_transaction, is_google_play
+from .categorizer.rules import categorize_transaction, is_google_play, rules_fingerprint
 from .categorizer.learning import get_learned_category, load_learned_merchants
 from .parser.merchant import detect_transaction_type, is_p2p_transfer
 
@@ -267,10 +267,10 @@ def _google_play_to_software(cursor) -> str:
     return f"{len(ids)} Google Play payments moved to Software & AI"
 
 
-def _whole_word_keywords(cursor) -> str:
+def _sort_again(cursor) -> str:
     """
-    Sort again what the rules sorted, now that short keywords no longer match inside other words
-    ('ac' put "Nandana Palace" in Home Expense). Categories set by the user, the AI or a learned
+    Sort again what the rules sorted. Runs whenever the rules change, including rules_local.py:
+    its key in MIGRATIONS has the rules' fingerprint. Categories set by the user, the AI or a learned
     merchant stay.
     """
     load_learned_merchants()  # startup only loads them after the migrations
@@ -307,7 +307,7 @@ MIGRATIONS = [
     ("upi_ids_v1", _backfill_upi_ids),
     ("row_identity_v1", _rekey_rows),
     ("google_play_v1", _google_play_to_software),
-    ("whole_word_keywords_v1", _whole_word_keywords),
+    (f"rules_{rules_fingerprint()}", _sort_again),
 ]
 
 

@@ -38,7 +38,7 @@ def test_stored_rows_are_sorted_again(tmp_path, monkeypatch):
              source='gpay', account='A Bank 1111') for i, n in enumerate(names)])
     conn = database.get_connection()
     with conn:
-        conn.execute("DELETE FROM app_meta WHERE key = 'whole_word_keywords_v1'")
+        conn.execute("DELETE FROM app_meta WHERE key LIKE 'rules_%'")
         conn.execute("UPDATE transactions SET category = 'Travel & Stays', category_source = 'user' WHERE id = 4")
     conn.close()
     migrations.run_migrations()

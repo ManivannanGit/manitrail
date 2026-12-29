@@ -5,6 +5,8 @@ Rule-based categorization engine for transactions
 """
 
 import re
+import hashlib
+import json
 import logging
 from functools import lru_cache
 from typing import Optional
@@ -319,6 +321,16 @@ def _keyword_pattern(keyword: str):
 def has_keyword(keyword: str, text: str) -> bool:
     """Whether a rule's keyword is in this text (lowercase)"""
     return _keyword_pattern(keyword.lower()).search(text) is not None
+
+
+# Raise this when the matching below changes, so stored payments are sorted again
+MATCHING_VERSION = 1
+
+
+def rules_fingerprint() -> str:
+    """Changes whenever the rules do"""
+    rules = json.dumps([MATCHING_VERSION, CATEGORY_RULES], sort_keys=True)
+    return hashlib.sha256(rules.encode('utf-8')).hexdigest()[:12]
 
 
 def is_google_play(text: str) -> bool:

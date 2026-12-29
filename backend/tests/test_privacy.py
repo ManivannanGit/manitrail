@@ -255,3 +255,14 @@ def test_masked_layouts_of_other_banks(tmp_path):
         for secret in ('quokka', 'zebra', 'marsupial', '4321', '4,321', '98765', '600000000001', '1234', '987'):
             assert secret not in out.lower(), secret
     assert 'really a text file' in _mask(sbi)
+
+
+def test_masking_tool_shows_the_page_with_the_transactions(tmp_path):
+    cover, table = ['Welcome Zebra'], [[(20, 'Date'), (90, 'Description'), (300, 'Debit'), (400, 'Balance')]]
+    path = tmp_path / 'pages.pdf'
+    path.write_bytes(text_pdf(cover, cover, table, cover))
+    assert '--- page 3' in _mask(path) and 'HEADINGS' in _mask(path)
+    only = _mask(path, '--pages', '3')
+    assert '--- page 3' in only and '--- page 1' not in only
+    path.write_bytes(text_pdf(cover, cover, cover, table, *[cover] * 8))
+    assert '--- page 4' in _mask(path) and 'HEADINGS' in _mask(path)

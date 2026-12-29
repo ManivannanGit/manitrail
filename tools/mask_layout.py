@@ -115,7 +115,21 @@ def show_row(cells, codes):
 
 # ---------- PDF ----------
 
-def pdf_layout(path, codes, limit, gpay=False):
+SHORT_PDF = 5  # pages; longer files show the first two, the last, and the first with column headings
+
+
+def _pages_to_show(pdf, wanted):
+    count = len(pdf.pages)
+    if wanted:
+        return [n - 1 for n in wanted if 1 <= n <= count]
+    if count <= SHORT_PDF:
+        return list(range(count))
+    table = next((i for i, page in enumerate(pdf.pages[:10])
+                  if any(is_heading_row([t for _, _, t in cells]) for _, cells in _pdf_rows(page))), 0)
+    return sorted({0, 1, table, min(table + 1, count - 1), count - 1})
+
+
+def pdf_layout(path, codes, limit, gpay=False, wanted=None):
     import pdfplumber
     from pdfminer.pdfdocument import PDFPasswordIncorrect
 
@@ -134,7 +148,7 @@ def pdf_layout(path, codes, limit, gpay=False):
             sys.exit("No text in this PDF: it's a scan or a photo, which the app can't read.")
         if gpay:
             gpay_app_check(pdf)
-        for index in sorted({0, min(1, count - 1), count - 1}):
+        for index in _pages_to_show(pdf, wanted):
             page = pdf.pages[index]
             print(f"\n--- page {index + 1}: {page.width:.0f} x {page.height:.0f} points, "
                   f"{len(page.lines)} ruled lines, {len(page.rects)} boxes, {len(page.images)} pictures")
@@ -337,6 +351,7 @@ def main():
     parser.add_argument("file", type=Path)
     parser.add_argument("--codes", action="store_true", help="keep the banks' own payment codes, such as UPI and NEFT")
     parser.add_argument("--gpay", action="store_true", help="for a Google Pay PDF: show why the app can or can't recognise it")
+    parser.add_argument("--pages", type=lambda v: [int(n) for n in v.split(",")], help="only these pages, such as 3 or 3,4")
     parser.add_argument("--lines", type=int, default=50, help="how many lines to show per page (default 50)")
     args = parser.parse_args()
     warnings.filterwarnings("ignore")
@@ -349,7 +364,7 @@ def main():
     print("===== MASKED LAYOUT: read all of it before you share it =====")
     try:
         if kind == ".pdf":
-            pdf_layout(args.file, args.codes, limit, args.gpay)
+            pdf_layout(args.file, args.codes, limit, args.gpay, args.pages)
         elif kind in (".csv", ".tsv", ".txt") or (kind in (".xls", ".xlsx") and _is_text(args.file)):
             if kind in (".xls", ".xlsx"):
                 print(f"Named {kind}, but it's really a text file")

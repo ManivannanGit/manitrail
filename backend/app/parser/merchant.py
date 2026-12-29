@@ -22,6 +22,10 @@ MAX_MERCHANT_LENGTH = 100
 # Not GPay's own "UPI Transaction ID": the rule keyword 'ac' would match inside "transaction".
 GPAY_NARRATION = re.compile(r'^(?:Paid to|Received from|Self transfer to) (.+) · UPI ref \d+$')
 
+# SBI's UPI and IMPS: "UPI/DR/<12 digits>/<payee>/<bank>/...", "IMPS/<12 digits>/<bank>-<account>-<name>/..."
+SBI_UPI = re.compile(r'\bUPI/(?:DR|CR)/\d{12}/([^/]*)')
+SBI_IMPS = re.compile(r'\bIMPS/\d{12}/([^/]*)')
+
 
 def gpay_narration(direction: str, payee: str, upi_id: str) -> str:
     """The narration stored for a GPay row; direction is 'Paid to', 'Received from' or 'Self transfer to'"""
@@ -104,6 +108,14 @@ def extract_merchant_name(narration: str) -> str:
     gpay = GPAY_NARRATION.match(narration)
     if gpay:
         return _truncate_merchant(_extract_gpay_merchant(gpay.group(1)))
+
+    # UPI and IMPS from an SBI statement
+    sbi = SBI_UPI.search(narration)
+    if sbi:
+        return _truncate_merchant(_extract_gpay_merchant(sbi.group(1)))
+    sbi = SBI_IMPS.search(narration)
+    if sbi:
+        return _truncate_merchant(string.capwords(sbi.group(1).split('-')[-1].strip()) or 'IMPS Transfer')
 
     # NEFT/IMPS transfers
     if narration.startswith('NEFT-') or narration.startswith('IMPS-'):
@@ -410,11 +422,11 @@ def detect_transaction_type(narration: str) -> str:
     """
     narration_upper = narration.upper()
 
-    if narration.startswith('UPI-') or GPAY_NARRATION.match(narration):
+    if narration.startswith('UPI-') or GPAY_NARRATION.match(narration) or SBI_UPI.search(narration):
         return 'upi'
     elif narration.startswith('NEFT-'):
         return 'neft'
-    elif narration.startswith('IMPS-'):
+    elif narration.startswith('IMPS-') or SBI_IMPS.search(narration):
         return 'imps'
     elif 'ATM' in narration_upper:
         return 'atm'

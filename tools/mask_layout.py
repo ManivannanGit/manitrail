@@ -346,11 +346,42 @@ def table_layout(rows, codes, limit):
             print(f"       {times} x  {pattern}")
 
 
+def app_check(path):
+    """Read the file as the app would, saving nothing, and print only counts and yes or no"""
+    import logging
+    import os
+    import tempfile
+    logging.disable(logging.CRITICAL)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:  # never the app's real data folder
+        os.environ["RUPEETRAIL_DATA_DIR"] = scratch
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+        from app.parser.readers import PasswordNeeded, UnrecognisedStatement, read_statement
+        kind = path.suffix.lower().lstrip(".")
+        try:
+            try:
+                found = read_statement(str(path), kind)
+            except PasswordNeeded:
+                found = read_statement(str(path), kind, password=getpass.getpass("PDF password (not shown, not saved): "))
+        except PasswordNeeded:
+            sys.exit("That password doesn't open this file.")
+        except UnrecognisedStatement as e:
+            # Its own messages are safe; an unexpected error's text could quote the file
+            sys.exit("Not readable by the app: " + (str(e) if "Couldn't open" not in str(e) else "couldn't open the file"))
+    kinds = Counter(t["txn_type"] for t in found.transactions)
+    print(f"Recognised as: {found.reader.label}")
+    print(f"Transactions read: {len(found.transactions)} ({kinds['credit']} in, {kinds['debit']} out)")
+    print(f"Account and dates found: {'yes' if found.coverage else 'NO'}")
+    print(f"Without a description: {sum(t['narration'] == 'No description' for t in found.transactions)}")
+    status = {"ok": "yes", "mismatch": "NO", "not_checked": "no balances to check against"}[found.balance["status"]]
+    print(f"Adds up: {status}. Against printed opening and closing balances: {'yes' if found.balance.get('printed') else 'no'}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Show a statement's layout with everything in it masked")
     parser.add_argument("file", type=Path)
     parser.add_argument("--codes", action="store_true", help="keep the banks' own payment codes, such as UPI and NEFT")
     parser.add_argument("--gpay", action="store_true", help="for a Google Pay PDF: show why the app can or can't recognise it")
+    parser.add_argument("--check", action="store_true", help="only say whether the app can read this file, with counts")
     parser.add_argument("--pages", type=lambda v: [int(n) for n in v.split(",")], help="only these pages, such as 3 or 3,4")
     parser.add_argument("--lines", type=int, default=50, help="how many lines to show per page (default 50)")
     args = parser.parse_args()
@@ -359,6 +390,12 @@ def main():
         stream.reconfigure(encoding="utf-8", errors="replace")
     if not args.file.is_file():
         sys.exit("No such file.")
+
+    if args.check:
+        try:
+            return app_check(args.file)
+        except Exception as e:
+            sys.exit(f"The app couldn't read this file ({type(e).__name__}).")
 
     kind, limit = args.file.suffix.lower(), max(args.lines, 20)
     print("===== MASKED LAYOUT: read all of it before you share it =====")

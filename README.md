@@ -31,7 +31,7 @@ ManiTrail reads the statement you download from your bank and turns it into a re
 
 It runs on your computer. There's no account, no sign-in and no server: your statements and transactions never leave your machine. AI is optional, off by default, and only ever runs on your computer (Ollama).
 
-> **Bank support:** ManiTrail reads **HDFC Bank** statements (PDF and Excel) and **Google Pay** statements (PDF). More banks are planned; see [adding a bank](docs/adding-a-bank.md).
+> **Bank support:** ManiTrail reads **HDFC Bank** statements (PDF and Excel), **SBI** e-statements (PDF) and **Google Pay** statements (PDF). More banks are planned; see [adding a bank](docs/adding-a-bank.md).
 
 ## What it does
 

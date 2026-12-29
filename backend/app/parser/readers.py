@@ -26,10 +26,18 @@ from ..balance import Summary, check_balance
 from .extract import extract_hdfc_transactions
 from .extract_excel import extract_hdfc_transactions_excel
 from .extract_gpay import extract_gpay_transactions
+from .extract_sbi import extract_sbi_transactions
 
 # How many Excel rows to look through for a table header (HDFC's is on row 21)
 EXCEL_SAMPLE_ROWS = 40
 
+
+SEVERAL_ACCOUNTS = (
+    "This statement has transactions for more than one account, which ManiTrail can't separate yet. "
+    "Download a statement for one account at a time."
+)
+# How far into a PDF to look for a table, past cover pages
+PAGES_TO_LOOK = 10
 
 NO_TRANSACTIONS = (
     "No transactions found in this statement. Check it covers the months you picked, "
@@ -134,15 +142,21 @@ def _looks_like_gpay(sample: str) -> bool:
     return 'date&timetransactiondetailsamount' in sample
 
 
+def _looks_like_sbi(sample: str) -> bool:
+    # The table header; it comes after the cover pages (_recognise looks there too)
+    return 'datetransactionreferenceref.no./chq.no.creditdebitbalance' in sample
+
+
 READERS = [
     Reader('hdfc', 'HDFC Bank statement', ('pdf',), _looks_like_hdfc, extract_hdfc_transactions,
            coverage=_hdfc_coverage, upi_id=_hdfc_upi_id, summary=_hdfc_summary),
     Reader('hdfc', 'HDFC Bank statement', ('xls', 'xlsx'), _looks_like_hdfc, extract_hdfc_transactions_excel,
            coverage=_hdfc_coverage, upi_id=_hdfc_upi_id, summary=_hdfc_summary),
     Reader('gpay', 'Google Pay statement', ('pdf',), _looks_like_gpay, extract_gpay_transactions),
+    Reader('sbi', 'SBI statement', ('pdf',), _looks_like_sbi, extract_sbi_transactions),
 ]
 
-SUPPORTED = 'an HDFC Bank statement (PDF or Excel) or a Google Pay statement (PDF)'
+SUPPORTED = 'an HDFC Bank statement (PDF or Excel), an SBI e-statement (PDF) or a Google Pay statement (PDF)'
 
 
 def _squash(text: str) -> str:
@@ -215,9 +229,27 @@ def _pick(sample: str, file_type: str) -> Reader:
     )
 
 
+def _recognise(path: str, file_type: str, password: Optional[str]) -> tuple:
+    """(reader, the text it recognised). Some PDFs open with cover pages, so later pages are tried too"""
+    sample = _sample(path, file_type, password)
+    try:
+        return _pick(sample, file_type), sample
+    except UnrecognisedStatement:
+        if file_type != 'pdf':
+            raise
+        with _open_pdf(path, password) as pdf:
+            for page in pdf.pages[1:PAGES_TO_LOOK]:
+                text = page.extract_text() or ''
+                try:
+                    return _pick(text, file_type), text
+                except UnrecognisedStatement:
+                    continue
+        raise
+
+
 def pick_reader(path: str, file_type: str, password: Optional[str] = None) -> Reader:
     """The reader for this file, or UnrecognisedStatement if none recognises it"""
-    return _pick(_sample(path, file_type, password), file_type)
+    return _recognise(path, file_type, password)[0]
 
 
 def read_statement(path: str, file_type: str, progress_callback=None, password: Optional[str] = None) -> Statement:
@@ -229,21 +261,28 @@ def read_statement(path: str, file_type: str, progress_callback=None, password: 
     Raises UnrecognisedStatement if no reader recognises it or it has no transactions,
     and PasswordNeeded for a locked PDF without the right password.
     """
-    sample = _sample(path, file_type, password)
-    reader = _pick(sample, file_type)
+    reader, sample = _recognise(path, file_type, password)
     unlock = {'password': password} if file_type == 'pdf' and password else {}
     transactions = reader.extract(path, progress_callback, **unlock)
     if not transactions:
         raise UnrecognisedStatement(NO_TRANSACTIONS)
 
+    # Readers that go through the whole file note the account, period and balances on the way (rows.py)
+    accounts, period = getattr(transactions, 'accounts', []), getattr(transactions, 'period', None)
+    if len(accounts) > 1:
+        raise UnrecognisedStatement(SEVERAL_ACCOUNTS)
     coverage = reader.coverage(sample) if reader.coverage else None
+    if accounts and period:
+        coverage = Coverage(accounts[0], *period)
     for txn in transactions:
         txn.setdefault('source', reader.source)
         if coverage:
             txn.setdefault('account', coverage.account)
+        elif accounts:
+            txn.setdefault('account', accounts[0])
         if reader.upi_id:
             txn.setdefault('upi_id', reader.upi_id(txn))
-    summary = reader.summary(_lines(path, file_type, password)) if reader.summary else None
+    summary = reader.summary(_lines(path, file_type, password)) if reader.summary else getattr(transactions, 'summary', None)
     # A reader can add its own check for statements without balances (GPay's printed totals)
     check = {**check_balance(transactions, summary), **getattr(transactions, 'check', {})}
     return Statement(reader, transactions, coverage, check)

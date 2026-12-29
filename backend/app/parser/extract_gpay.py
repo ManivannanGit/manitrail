@@ -30,6 +30,7 @@ from typing import Dict, List, Optional
 import pdfplumber
 
 from .merchant import extract_merchant_name, detect_transaction_type, is_p2p_transfer, gpay_narration
+from .rows import Rows
 from ..categorizer.rules import categorize_transaction
 from ..transfers import SELF_TRANSFER, is_self_transfer
 
@@ -49,11 +50,6 @@ BANK = re.compile(r'^(?:Paid by|Paid to|Received by|Received in) (.+)$')
 SAME_LINE = 2.0
 # A character continuing the same word starts where the previous one ended
 SAME_WORD = 0.05
-
-
-class Rows(list):
-    """The transactions, plus what the import screen says about rows that may be missing"""
-    check: Dict = {}
 
 
 def extract_gpay_transactions(pdf_path: str, progress_callback=None, password: str = '') -> List[Dict]:

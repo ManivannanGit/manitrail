@@ -4,7 +4,7 @@
 RUPEE_CODE = b'\x80'
 
 
-def text_pdf(*pages, broken_widths=False):
+def text_pdf(*pages, broken_widths=False, size=10):
     """
     A PDF with one page per argument; each page is a list of lines, top to bottom
 
@@ -24,7 +24,7 @@ def text_pdf(*pages, broken_widths=False):
     )
     kids = []
     for lines in pages:
-        stream = _page_stream(lines, broken_widths)
+        stream = _page_stream(lines, broken_widths, size)
         objects.append(b'<< /Length %d >>\nstream\n' % len(stream) + stream + b'\nendstream')
         objects.append(
             b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] '
@@ -47,8 +47,8 @@ def text_pdf(*pages, broken_widths=False):
     return bytes(out)
 
 
-def _page_stream(lines, word_by_word):
-    ops = [b'BT /F1 10 Tf']
+def _page_stream(lines, word_by_word, size):
+    ops = [b'BT /F1 %d Tf' % size]
     for row, line in enumerate(lines):
         y = 800 - row * 16
         for x, text in ([(40, line)] if isinstance(line, str) else line):

@@ -278,7 +278,7 @@ export default function UploadDialog({ open, onOpenChange, initialFile = null })
               <TrailIcon icon={FileUp} />
               <div className="flex min-w-0 flex-col gap-0.5">
                 <DialogTitle className="leading-tight text-ink">Import statement</DialogTitle>
-                <DialogDescription className="text-[13px] text-ink-muted">HDFC statement (PDF or Excel) or Google Pay statement (PDF)</DialogDescription>
+                <DialogDescription className="text-[13px] text-ink-muted">HDFC (PDF or Excel), SBI (PDF) or Google Pay (PDF) statement</DialogDescription>
               </div>
             </div>
             <DialogClose className="-mr-1.5 rounded-control p-1.5 text-ink-muted transition-colors duration-fast hover:bg-surface hover:text-ink">

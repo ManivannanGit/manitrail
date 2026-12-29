@@ -11,6 +11,7 @@ bank account paid. Each transaction is a block of three lines in three columns:
 Google has changed the label before the ID, so its wording doesn't matter: the line that is a
 label, a colon and a 12-digit number separates the payee above it from the bank below it.
 
+A transfer to the user's own account reads "Self transfer to <Bank> <last 4 digits>".
 Money in reads "Received from <payer>" ... "Paid to <Bank> <last 4 digits>". Page 1
 also prints the period's total Sent and Received, which the rows are checked against.
 
@@ -30,6 +31,7 @@ import pdfplumber
 
 from .merchant import extract_merchant_name, detect_transaction_type, is_p2p_transfer, gpay_narration
 from ..categorizer.rules import categorize_transaction
+from ..transfers import SELF_TRANSFER, is_self_transfer
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +41,7 @@ FOOTER_START = 'Note:'
 
 DATE = re.compile(r'^\d{1,2} [A-Z][a-z]{2,3}, \d{4}$')               # 01 Aug, 2026
 AMOUNT = re.compile(r'^₹([\d,]+(?:\.\d+)?)$')                         # ₹1,500 / ₹534.44
-PAYEE = re.compile(r'^(Paid to|Received from) (.+)$')
+PAYEE = re.compile(r'^(Paid to|Received from|Self transfer to)(?: (.+))?$')
 ID_LINE = re.compile(r'^[^\d:]{2,50}: ?(\d{12})$')                    # UPI Transaction ID: 123456789012
 BANK = re.compile(r'^(?:Paid by|Paid to|Received by|Received in) (.+)$')
 
@@ -217,10 +219,10 @@ def _parse_block(block: Dict) -> Optional[Dict]:
         logger.warning("Unrecognised GPay row skipped")
         return None
 
-    direction, payee = payment.groups()
+    direction, payee = payment.group(1), payment.group(2) or 'Unknown payee'  # GPay can leave the name blank
     upi_id = ID_LINE.match(lines[at]).group(1)
     account = bank.group(1)
-    txn_type = 'debit' if direction == 'Paid to' else 'credit'
+    txn_type = 'credit' if direction == 'Received from' else 'debit'
     narration = gpay_narration(direction, payee, upi_id)
     merchant = extract_merchant_name(narration)
     category = categorize_transaction(
@@ -231,6 +233,9 @@ def _parse_block(block: Dict) -> Optional[Dict]:
         is_p2p=is_p2p_transfer(narration, merchant),
         amount=amount,
     )
+
+    if direction == SELF_TRANSFER:
+        merchant, category = 'Self transfer', 'Personal Transfer'
 
     return {
         'date': date,
@@ -264,15 +269,15 @@ def _check_totals(transactions: List[Dict], totals: Optional[tuple]) -> Dict:
     """
     Compare the rows with page 1's Sent and Received
 
-    GPay leaves self transfers out of those totals, so a difference is logged, not
-    treated as a failure. Rows adding up to less than the totals can only mean missing rows:
+    GPay leaves self transfers out of those totals, so they're left out here too. A
+    difference is logged, not treated as a failure. Rows adding up to less than the totals can only mean missing rows:
     returns those shortfalls as 'missing_sent' and 'missing_received'.
     """
     if totals is None:
         logger.warning("GPay statement totals not found; rows not checked against them")
         return {'totals_found': False}
 
-    sent = round(sum(t['amount'] for t in transactions if t['txn_type'] == 'debit'), 2)
+    sent = round(sum(t['amount'] for t in transactions if t['txn_type'] == 'debit' and not is_self_transfer(t)), 2)
     received = round(sum(t['amount'] for t in transactions if t['txn_type'] == 'credit'), 2)
     if (sent, received) != totals:
         logger.warning("The GPay rows don't add up to the statement's own sent and received totals")

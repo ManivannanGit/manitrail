@@ -46,6 +46,7 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+STARTED = time.time()
 # At DEBUG these write out the text of the PDF they're reading, and form data as it arrives
 for _name in ("pdfminer", "pdfplumber", "python_multipart", "multipart"):
     logging.getLogger(_name).setLevel(logging.WARNING)
@@ -103,7 +104,8 @@ async def root():
 @app.get("/health")
 async def health_check():
     """Health check endpoint"""
-    return {"status": "healthy"}
+    # started: lets start.py notice a copy older than the code (running_is_old)
+    return {"status": "healthy", "started": STARTED}
 
 
 class StorageSettings(BaseModel):

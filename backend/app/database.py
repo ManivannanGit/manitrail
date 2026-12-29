@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 from .money import in_rupees, to_paise, to_rupees
 from .storage import DATA_DIR, SAMPLE_DB_PATH, load_settings
-from .transfers import COUNTED, account_key, relink
+from .transfers import COUNTED, account_key, is_self_transfer, keep_self_transfer, relink
 
 # The database lives in the data folder (see storage.py, RUPEETRAIL_DATA_DIR)
 DB_PATH = DATA_DIR / "expenses.db"
@@ -380,6 +380,8 @@ def _take_over(cursor, gpay_row: sqlite3.Row, txn: Dict) -> bool:
             gpay_row['is_savings_transfer'] if keep_category else _initial_savings_flag(txn),
             gpay_row['id'],
         ))
+        if is_self_transfer(gpay_row):
+            keep_self_transfer(cursor, gpay_row['id'])
         return True
     except sqlite3.IntegrityError:
         _delete_rows(cursor, [gpay_row['id']])
@@ -457,7 +459,10 @@ def import_statement(transactions: List[Dict], coverage=None, source: Optional[s
             else:
                 covered_spans = cursor.execute("SELECT account, start, end FROM statement_coverage").fetchall()
                 for txn in transactions:
-                    if _same_payment(cursor, txn, gpay=False):
+                    bank_row = _same_payment(cursor, txn, gpay=False)
+                    if bank_row:
+                        if is_self_transfer(txn):
+                            keep_self_transfer(cursor, bank_row['id'])
                         counts['in_bank_statement'] += 1
                     elif _covered(txn, covered_spans):
                         counts['not_in_bank_statement'] += 1

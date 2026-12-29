@@ -230,19 +230,26 @@ def gpay_app_check(pdf):
         sample = _squash((first.extract_text() or "") + "\n" + "".join(c["text"] for c in first.chars))
         print("\n--- what the app makes of this file")
         print(f"Recognised as Google Pay: {'yes' if _looks_like_gpay(sample) else 'NO'}")
-        read, column, pages_without, shapes = 0, None, 0, Counter()
+        read, totals, column, pages_without, shapes = [], None, None, 0, Counter()
         for page in pdf.pages:
             lines = reader._page_lines(page)
             column = reader._details_column(lines) or column
+            totals = totals or reader._statement_totals(lines)
             blocks = reader._blocks(lines, column)
             pages_without += not blocks
             for block in blocks:
-                if reader._parse_block(block):
-                    read += 1
+                payment = reader._parse_block(block)
+                if payment:
+                    read.append(payment)
                 else:
                     shape = " / ".join(_mask_gpay_text(line) for line in block["details"]) or "(no details)"
                     shapes[f"{shape}  amount: {'yes' if block['amount'] else 'NO'}"] += 1
-        print(f"Payments read: {read}. Not read: {sum(shapes.values())}. Pages without payments: {pages_without}")
+        print(f"Payments read: {len(read)}. Not read: {sum(shapes.values())}. Pages without payments: {pages_without}")
+        sums = [round(sum(t["amount"] for t in read if t["txn_type"] == kind and not reader.is_self_transfer(t)), 2)
+                for kind in ("debit", "credit")]
+        for name, mine, printed in zip(("Sent", "Received"), sums, totals or (None, None)):
+            print(f"Adds up to the statement's {name} total: "
+                  + ("total not found" if printed is None else "yes" if mine == printed else "NO"))
         for shape, times in shapes.most_common(8):
             print(f"  {times} x  {shape[:300]}")
 

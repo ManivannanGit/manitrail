@@ -133,6 +133,16 @@ def screens():
     npm("run", "build")
 
 
+def running_is_old(port):
+    """Whether the copy already running was started before the app's code last changed"""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1) as r:
+            started = json.load(r).get("started", 0)
+    except Exception:
+        return False
+    return started < max(p.stat().st_mtime for p in (BACKEND / "app").rglob("*.py"))
+
+
 def health(port, path):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=1) as r:
@@ -187,6 +197,8 @@ def run(port):
     url = f"http://localhost:{port}"
     if port_in_use(port):
         if health(port, "/api/health"):
+            if running_is_old(port):
+                fail("An older version of ManiTrail is still running. Close its black window, then start this again.")
             say(f"ManiTrail is already running. Opening {url}")
             webbrowser.open(url)
             return

@@ -12,7 +12,7 @@ Each row's `transfer` column says why:
 `transfer_peer` is the other half's row id, when that half is in a statement too.
 
 A row is only marked 'auto' on real evidence: both halves carry the same bank reference, or a
-card bill payment meets its card's statement. The same amount leaving one account and reaching
+card bill payment meets its card's statement, or Google Pay itself calls it a self transfer. The same amount leaving one account and reaching
 another around the same day is only a 'maybe': rent and a refund can match by chance.
 """
 
@@ -26,6 +26,8 @@ CARD_CATEGORY = 'Credit Cards'
 # SQL for the rows totals are made of
 COUNTED = "is_excluded = 0 AND COALESCE(transfer, '') NOT IN ('auto', 'manual')"
 
+SELF_TRANSFER = 'Self transfer to'  # how Google Pay words a transfer to the user's own account
+
 TRANSFER_DAYS = 3        # a bank transfer reaches the other account within this
 CARD_DAYS = 5            # card payments can take longer to show up
 MIN_MAYBE_PAISE = 100_00  # below this, equal amounts are too common to be worth asking about
@@ -34,6 +36,15 @@ _REFERENCE = re.compile(r'(?<!\d)\d{12}(?!\d)')
 _CARD_PAYMENT = re.compile(
     r'PAYMENT\s*(?:RECEIVED|RECD)|(?:AUTOPAY|AUTO\s*DEBIT|BBPS|NETBANKING|NEFT|IMPS|UPI)\s*(?:CC\s*)?PAYMENT', re.IGNORECASE
 )
+
+
+def is_self_transfer(row) -> bool:
+    return row['source'] == 'gpay' and row['narration'].startswith(SELF_TRANSFER)
+
+
+def keep_self_transfer(cursor, row_id: int):
+    """The bank's row for a Google Pay self transfer doesn't say it is one, so record it; the user's 'no' wins"""
+    cursor.execute("UPDATE transactions SET transfer = 'manual' WHERE id = ? AND COALESCE(transfer, '') <> 'no'", (row_id,))
 
 
 def account_key(account: Optional[str]) -> Optional[tuple]:
@@ -63,13 +74,18 @@ def _pays_card(row: Dict, cards: Set[tuple]) -> bool:
 
 def relink(cursor) -> Dict[str, int]:
     """Work out transfers again over all rows, leaving what the user decided alone"""
+    # A 'manual' row matched to a half found by the rules is matched afresh too
+    cursor.execute("""
+        UPDATE transactions SET transfer_peer = NULL WHERE transfer = 'manual'
+        AND transfer_peer IN (SELECT id FROM transactions WHERE transfer IN ('auto', 'maybe'))
+    """)
     cursor.execute("UPDATE transactions SET transfer = NULL, transfer_peer = NULL WHERE transfer IN ('auto', 'maybe')")
     cards = {
         account_key(r['account'])
         for r in cursor.execute("SELECT DISTINCT account FROM statement_coverage WHERE kind = 'card'")
     }
     rows = [dict(r) for r in cursor.execute("""
-        SELECT id, date, narration, ref_no, upi_id, account, amount_paise, txn_type, category, transfer
+        SELECT id, date, source, narration, ref_no, upi_id, account, amount_paise, txn_type, category, transfer
         FROM transactions
         WHERE is_excluded = 0 AND (transfer IS NULL OR (transfer = 'manual' AND transfer_peer IS NULL))
         ORDER BY date, id
@@ -117,6 +133,10 @@ def relink(cursor) -> Dict[str, int]:
     for row in rows:
         if row['id'] not in marks and row['txn_type'] == 'debit' and _pays_card(row, cards):
             marks[row['id']] = ('auto', None)  # its card statement isn't out yet
+
+    for row in rows:
+        if row['id'] not in marks and is_self_transfer(row):
+            marks[row['id']] = ('auto', None)  # the other account isn't imported
 
     # 3. Only the amount and date agree, and nothing else could be the other half
     open_credits = [c for c in credits if c['id'] not in marks and not c['is_card'] and c['amount_paise'] >= MIN_MAYBE_PAISE]

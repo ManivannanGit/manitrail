@@ -20,11 +20,11 @@ MAX_MERCHANT_LENGTH = 100
 
 # The narration the GPay reader writes: "Paid to <payee> · UPI ref <id>" (or "Received from").
 # Not GPay's own "UPI Transaction ID": the rule keyword 'ac' would match inside "transaction".
-GPAY_NARRATION = re.compile(r'^(?:Paid to|Received from) (.+) · UPI ref \d+$')
+GPAY_NARRATION = re.compile(r'^(?:Paid to|Received from|Self transfer to) (.+) · UPI ref \d+$')
 
 
 def gpay_narration(direction: str, payee: str, upi_id: str) -> str:
-    """The narration stored for a GPay row; direction is 'Paid to' or 'Received from'"""
+    """The narration stored for a GPay row; direction is 'Paid to', 'Received from' or 'Self transfer to'"""
     return f"{direction} {' '.join(payee.split())} · UPI ref {upi_id}"
 
 

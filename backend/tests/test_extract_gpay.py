@@ -145,3 +145,61 @@ def test_late_2026_layout(tmp_path, label):
 def test_missing_rows_are_reported(tmp_path):
     check = read_statement(_statement(tmp_path, sent='₹3,000'), 'pdf').balance
     assert (check['unread'], check['missing_sent'], check['missing_received']) == (1, 114.5, 0)
+
+
+def test_self_transfer_and_blank_payee(tmp_path, monkeypatch):
+    from app import database
+    from app.parser.readers import Coverage
+    page = [
+        'Transaction statement',
+        [(DATE_X, 'Transaction statement period'), (327, 'Sent'), (488, 'Received')],
+        [(DATE_X, '01 September 2026 - 30 September 2026'), (312, '₹40'), (494, '₹0')],
+        TABLE_HEADER,
+        *_row('02 Sep, 2026', '10:53 AM', 'Self transfer to Other Bank 5678', '500000000001', 'Paid by Example Bank 1234', '₹9,000'),
+        *_row('03 Sep, 2026', '10:53 AM', 'Paid to', '500000000002', 'Paid by Example Bank 1234', '₹40'),
+        FOOTER,
+    ]
+    path = tmp_path / 'gpay.pdf'
+    path.write_bytes(text_pdf(page, broken_widths=True))
+    statement = read_statement(str(path), 'pdf')
+    assert (statement.balance['unread'], statement.balance['missing_sent']) == (0, 0)
+    assert [t['merchant'] for t in statement.transactions] == ['Self transfer', 'Unknown Payee']
+
+    bank = [dict(date='2026-09-02', narration='UPI-SOMEONE-500000000001-UPI', amount=9000.0, txn_type='debit', balance=1.0,
+                 ref_no='0000500000000001', merchant='Someone', category='Other', source='hdfc', upi_id='500000000001',
+                 account='Example Bank 1234')]
+    span = Coverage('Example Bank 1234', '2026-09-01', '2026-09-02')
+
+    def gpay():
+        database.import_statement([dict(t) for t in statement.transactions], None, 'gpay')
+
+    def from_bank():
+        database.import_statement([dict(t) for t in bank], span, 'hdfc')
+
+    # Never spending, whichever statement comes first, and after importing again
+    for n, order in enumerate([(gpay,), (gpay, from_bank), (from_bank, gpay), (gpay, from_bank, gpay, from_bank)]):
+        monkeypatch.setattr(database, 'DB_PATH', tmp_path / f'{n}.db')
+        monkeypatch.setattr(database, '_sample_on', False)
+        database.init_db()
+        for step in order:
+            step()
+        assert [t['amount'] for t in database.get_transactions()] == [40.0], n
+        assert len(database.get_transactions(include_excluded=True)) == 2, n
+
+
+def test_a_confirmed_transfer_keeps_its_other_half(tmp_path, monkeypatch):
+    from app import database
+    from app.transfers import keep_self_transfer, relink
+    monkeypatch.setattr(database, 'DB_PATH', tmp_path / 'x.db')
+    monkeypatch.setattr(database, '_sample_on', False)
+    database.init_db()
+    half = dict(date='2026-09-02', narration='x 600000000001', amount=500.0, balance=1.0, ref_no='', merchant='x', category='Other')
+    database.import_statement([{**half, 'txn_type': 'debit', 'account': 'A 1111', 'source': 'a'},
+                               {**half, 'txn_type': 'credit', 'account': 'B 2222', 'source': 'b'}])
+    conn = database.get_connection()
+    with conn:
+        keep_self_transfer(conn.cursor(), 1)
+        for _ in range(3):
+            relink(conn.cursor())
+    conn.close()
+    assert database.get_transactions() == []

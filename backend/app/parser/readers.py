@@ -130,8 +130,8 @@ def _hdfc_upi_id(txn: Dict) -> Optional[str]:
 
 
 def _looks_like_gpay(sample: str) -> bool:
-    # The table header and the line under every payee
-    return 'date&timetransactiondetailsamount' in sample and 'upitransactionid:' in sample
+    # The table header and the line under every payee, whose label has changed over time (extract_gpay.py)
+    return 'date&timetransactiondetailsamount' in sample and bool(re.search(r'upi[a-z.]{2,30}:\d{12}', sample))
 
 
 READERS = [
@@ -244,4 +244,6 @@ def read_statement(path: str, file_type: str, progress_callback=None, password: 
         if reader.upi_id:
             txn.setdefault('upi_id', reader.upi_id(txn))
     summary = reader.summary(_lines(path, file_type, password)) if reader.summary else None
-    return Statement(reader, transactions, coverage, check_balance(transactions, summary))
+    # A reader can add its own check for statements without balances (GPay's printed totals)
+    check = {**check_balance(transactions, summary), **getattr(transactions, 'check', {})}
+    return Statement(reader, transactions, coverage, check)

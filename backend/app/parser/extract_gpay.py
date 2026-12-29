@@ -8,6 +8,9 @@ bank account paid. Each transaction is a block of three lines in three columns:
     10:53 AM       UPI Transaction ID: 123456789012
                    Paid by <Bank> <last 4 digits>
 
+Statements from late 2026 have another label there, which looks to be "UPI reference number:".
+Any "UPI ...:" label followed by the ID is accepted.
+
 Money in reads "Received from <payer>" ... "Paid to <Bank> <last 4 digits>". Page 1
 also prints the period's total Sent and Received, which the rows are checked against.
 
@@ -34,16 +37,21 @@ logger = logging.getLogger(__name__)
 TABLE_HEADER = 'Date & time Transaction details Amount'
 FOOTER_START = 'Note:'
 
-DATE = re.compile(r'^\d{1,2} [A-Z][a-z]{2}, \d{4}$')                 # 01 Aug, 2026
+DATE = re.compile(r'^\d{1,2} [A-Z][a-z]{2,3}, \d{4}$')               # 01 Aug, 2026
 AMOUNT = re.compile(r'^₹([\d,]+(?:\.\d+)?)$')                         # ₹1,500 / ₹534.44
 DETAILS = re.compile(
-    r'^(Paid to|Received from) (.+?) UPI Transaction ID: (\d+) (?:Paid by|Paid to) (.+)$'
+    r'^(Paid to|Received from) (.+?) UPI [A-Za-z. ]{2,30}?: ?(\d{12}) (?:Paid by|Paid to) (.+)$'
 )
 
 # Characters on one line can sit a fraction of a point apart vertically
 SAME_LINE = 2.0
 # A character continuing the same word starts where the previous one ended
 SAME_WORD = 0.05
+
+
+class Rows(list):
+    """The transactions, plus what the import screen says about rows that may be missing"""
+    check: Dict = {}
 
 
 def extract_gpay_transactions(pdf_path: str, progress_callback=None, password: str = '') -> List[Dict]:
@@ -63,9 +71,10 @@ def extract_gpay_transactions(pdf_path: str, progress_callback=None, password: s
     if not pdf_path.exists():
         raise FileNotFoundError(f"PDF file not found: {pdf_path}")
 
-    transactions = []
+    transactions = Rows()
     skipped = 0
     totals = None
+    details_x = None
 
     try:
         with pdfplumber.open(pdf_path, password=password) as pdf:
@@ -81,7 +90,8 @@ def extract_gpay_transactions(pdf_path: str, progress_callback=None, password: s
                 if totals is None:
                     totals = _statement_totals(lines)
 
-                for block in _blocks(lines):
+                details_x = _details_column(lines) or details_x
+                for block in _blocks(lines, details_x):
                     txn = _parse_block(block)
                     if txn:
                         transactions.append(txn)
@@ -97,7 +107,7 @@ def extract_gpay_transactions(pdf_path: str, progress_callback=None, password: s
 
     if skipped:
         logger.warning(f"Skipped {skipped} GPay rows in a shape this reader doesn't know")
-    _check_totals(transactions, totals)
+    transactions.check = {'unread': skipped, **_check_totals(transactions, totals)}
 
     logger.info(f"Total GPay transactions extracted: {len(transactions)}")
     return transactions
@@ -153,19 +163,23 @@ def _statement_totals(lines: List[List[Dict]]) -> Optional[tuple]:
     return None
 
 
-def _blocks(lines: List[List[Dict]]) -> List[Dict]:
+def _details_column(lines: List[List[Dict]]) -> Optional[float]:
+    """Where the details column starts, from the table header, or None if this page has no header"""
+    header = next((words for words in lines if _text(words) == TABLE_HEADER), None)
+    return next(w['x'] for w in header if w['text'] == 'Transaction') if header else None
+
+
+def _blocks(lines: List[List[Dict]], details_x: Optional[float]) -> List[Dict]:
     """
     The page's transactions as {'when': [...], 'details': [...], 'amount': str}
 
     Only the table is read: from the line after the header to the footer note, so the
-    name, phone number and email printed at the top of each page are never picked up.
+    name, phone number and email printed at the top of each page are never picked up. A page
+    without a header uses the columns of the page before; its rows start at the first date.
     """
-    start = next((i + 1 for i, words in enumerate(lines) if _text(words) == TABLE_HEADER), None)
-    if start is None:
+    if details_x is None:
         return []
-
-    header = lines[start - 1]
-    details_x = next(w['x'] for w in header if w['text'] == 'Transaction')
+    start = next((i + 1 for i, words in enumerate(lines) if _text(words) == TABLE_HEADER), 0)
     date_x = details_x - 5   # the date and time column ends before the details column
 
     blocks = []
@@ -231,7 +245,7 @@ def _parse_block(block: Dict) -> Optional[Dict]:
 def _parse_date(text: str) -> Optional[str]:
     """'01 Aug, 2026' -> '2026-08-01'"""
     try:
-        return datetime.strptime(text, '%d %b, %Y').strftime('%Y-%m-%d')
+        return datetime.strptime(text.replace('Sept,', 'Sep,'), '%d %b, %Y').strftime('%Y-%m-%d')
     except ValueError:
         return None
 
@@ -241,18 +255,24 @@ def _amount(text: str) -> float:
     return float(AMOUNT.match(text).group(1).replace(',', ''))
 
 
-def _check_totals(transactions: List[Dict], totals: Optional[tuple]):
+def _check_totals(transactions: List[Dict], totals: Optional[tuple]) -> Dict:
     """
     Compare the rows with page 1's Sent and Received
 
     GPay leaves self transfers out of those totals, so a difference is logged, not
-    treated as a failure.
+    treated as a failure. Rows adding up to less than the totals can only mean missing rows:
+    returns those shortfalls as 'missing_sent' and 'missing_received'.
     """
     if totals is None:
         logger.warning("GPay statement totals not found; rows not checked against them")
-        return
+        return {'totals_found': False}
 
     sent = round(sum(t['amount'] for t in transactions if t['txn_type'] == 'debit'), 2)
     received = round(sum(t['amount'] for t in transactions if t['txn_type'] == 'credit'), 2)
     if (sent, received) != totals:
         logger.warning("The GPay rows don't add up to the statement's own sent and received totals")
+    return {
+        'totals_found': True,
+        'missing_sent': max(0, round(totals[0] - sent, 2)),
+        'missing_received': max(0, round(totals[1] - received, 2)),
+    }

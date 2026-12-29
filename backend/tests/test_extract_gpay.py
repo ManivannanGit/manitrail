@@ -7,7 +7,7 @@ import pytest
 
 from app.parser.extract_gpay import extract_gpay_transactions
 from app.parser.merchant import extract_merchant_name, detect_transaction_type, is_p2p_transfer, gpay_narration
-from app.parser.readers import pick_reader
+from app.parser.readers import pick_reader, read_statement
 from fakes import text_pdf
 
 # GPay's columns: date and time, transaction details (the bank line is indented past
@@ -17,10 +17,10 @@ TABLE_HEADER = [(DATE_X, 'Date & time'), (DETAILS_X, 'Transaction details'), (53
 FOOTER = 'Note: This statement reflects payments made by you on the Google Pay app.'
 
 
-def _row(date, time, details, upi_id, account_line, amount):
+def _row(date, time, details, upi_id, account_line, amount, label='UPI Transaction ID'):
     return [
         [(DATE_X, date), (DETAILS_X, details), (AMOUNT_X, amount)],
-        [(DATE_X, time), (DETAILS_X, f'UPI Transaction ID: {upi_id}')],
+        [(DATE_X, time), (DETAILS_X, f'{label}: {upi_id}')],
         [(BANK_X, account_line)],
     ]
 
@@ -114,3 +114,34 @@ def test_gpay_narration_is_upi(direction):
     assert detect_transaction_type(narration) == 'upi'
     assert extract_merchant_name(narration) == 'Asha Verma'
     assert is_p2p_transfer(narration, 'Asha Verma')
+
+
+def test_late_2026_layout(tmp_path):
+    """The masked layout of a statement from late 2026: another UPI label, full page of rows, later page without a header"""
+    label = 'UPI reference number'
+    rows = [_row(f'{d:02} Sept, 2026', '10:53 PM', 'Paid to Fresh Mart', f'4000000000{d:02}', 'Paid by Example Bank 1234', '₹99', label)
+            for d in range(1, 4)]
+    page_1 = [
+        [(448, 'Transaction statement')], [(327, '9999999999, someone@example.com')],
+        [(DATE_X, 'Transaction statement period'), (352, 'Sent'), (498, 'Received')],
+        [(DATE_X, '01 September 2026 - 30 November 2026'), (332, '₹2,298'), (498, '₹500')],
+        TABLE_HEADER, *[line for r in rows[:2] for line in r],
+        'Note: This statement reflects payments made by you on the Google Pay app.',
+    ]
+    page_2 = [
+        [(327, '9999999999, someone@example.com')], *rows[2],
+        *_row('30 Nov, 2026', '09:00 AM', 'Paid to City Rent', '400000000004', 'Paid by Example Bank 1234', '₹2,001', label),
+        *_row('30 Nov, 2026', '09:10 AM', 'Received from Asha Verma', '400000000005', 'Paid to Example Bank 1234', '₹500', label),
+    ]
+    path = tmp_path / 'gpay.pdf'
+    path.write_bytes(text_pdf(page_1, page_2, broken_widths=True))
+    statement = read_statement(str(path), 'pdf')
+    assert [(t['date'], t['amount']) for t in statement.transactions] == [
+        ('2026-09-01', 99), ('2026-09-02', 99), ('2026-09-03', 99), ('2026-11-30', 2001), ('2026-11-30', 500)]
+    assert statement.transactions[0]['upi_id'] == '400000000001'
+    assert statement.balance == {'status': 'not_checked', 'unread': 0, 'totals_found': True, 'missing_sent': 0, 'missing_received': 0}
+
+
+def test_missing_rows_are_reported(tmp_path):
+    check = read_statement(_statement(tmp_path, sent='₹3,000'), 'pdf').balance
+    assert (check['unread'], check['missing_sent'], check['missing_received']) == (1, 114.5, 0)

@@ -152,7 +152,7 @@ def pdf_layout(path, codes, limit, gpay=False):
 # Wording Google Pay prints itself. Shown as it is with --gpay, wherever it appears
 GPAY_PHRASES = [
     "Transaction statement period", "Transaction statement", "Transaction details", "Transaction ID", "Transactions",
-    "UPI Transaction ID", "UPI Ref No", "UPI Ref", "UTR", "Google Pay", "Google Transaction ID", "Date & time", "Date and time",
+    "UPI Transaction ID", "UPI reference number", "UPI reference no", "UPI reference ID", "UPI Ref No", "UPI Ref", "UTR", "Google Pay", "Google Transaction ID", "Date & time", "Date and time",
     "Date", "Time", "Amount", "Status", "Sent", "Received from", "Received by", "Received", "Paid to", "Paid by", "Paid",
     "Self transfer", "Refund", "Completed", "Successful", "Failed", "Pending", "Total", "Note", "Page", "AM", "PM",
 ]

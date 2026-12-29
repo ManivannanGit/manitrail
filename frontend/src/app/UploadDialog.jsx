@@ -119,8 +119,37 @@ function Progress({ stage, percent, details }) {
 const rupees = (v) => formatINR(v, { paise: true });
 const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
+// Google Pay prints no balances, but it does print what was sent and received
+function GPayCheck({ check }) {
+  const problems = [
+    check.unread > 0 && `${check.unread} ${check.unread === 1 ? 'row was' : 'rows were'} in a shape ManiTrail doesn’t know and left out.`,
+    check.missing_sent > 0 && `The rows read add up to ${rupees(check.missing_sent)} less than the statement’s Sent total.`,
+    check.missing_received > 0 && `The rows read add up to ${rupees(check.missing_received)} less than the statement’s Received total.`,
+  ].filter(Boolean);
+  if (problems.length === 0)
+    return (
+      <p className="text-[13px] text-ink-muted">
+        {check.totals_found
+          ? 'Every row was read, and none are missing from the statement’s Sent and Received totals.'
+          : 'Every row was read, but the statement’s Sent and Received totals weren’t found to check against.'}
+      </p>
+    );
+  return (
+    <div role="alert" className="flex items-start gap-2 rounded-control border border-bad/30 bg-bad-soft px-3 py-2.5 text-[13px] text-bad">
+      <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+      <div className="flex flex-col gap-1">
+        <b className="font-semibold">Some payments may be missing.</b>
+        {problems.map((p) => (
+          <span key={p}>{p}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // Opening balance + money in − money out = closing balance: whether this statement does
 function BalanceCheck({ check }) {
+  if (check?.totals_found !== undefined) return <GPayCheck check={check} />;
   if (!check || check.status === 'not_checked')
     return <p className="text-[13px] text-ink-muted">This statement shows no balances, so its total couldn’t be checked.</p>;
   if (check.status === 'ok')

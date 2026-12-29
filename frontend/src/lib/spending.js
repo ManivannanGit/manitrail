@@ -122,9 +122,10 @@ export function categoryDetail(transactions, category) {
   for (const t of rows) {
     const amount = Math.abs(t.amount);
     const name = payeeName(t) || 'Unknown';
-    byMerchant[name] ??= { name, total: 0, count: 0 };
+    byMerchant[name] ??= { name, total: 0, count: 0, payments: [] };
     byMerchant[name].total += amount;
     byMerchant[name].count += 1;
+    byMerchant[name].payments.push(t);
     total += amount;
     if (!largest || amount > Math.abs(largest.amount)) largest = t;
   }

@@ -6,7 +6,7 @@ import { useData, usePeriod } from '@/app/hooks';
 import { Card, CardHeader } from '@/components/kit/Card';
 import MonthBars from '@/components/kit/MonthBars';
 import Select from '@/components/kit/Select';
-import { formatChange, formatINR } from '@/lib/money';
+import { formatChange, formatINR, formatTxnAmount } from '@/lib/money';
 import { baselineOptions, categoryDetail, categoryMonths, compareCategories, currentRange } from '@/lib/spending';
 import { summarize } from '@/lib/finance';
 import { categoryBg } from '@/theme/categories';
@@ -18,6 +18,9 @@ const HEAD = 'font-mono text-[11px] uppercase tracking-[0.06em] text-ink-faint';
 
 const shortDate = (iso) =>
   new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+
+const fullDate = (iso) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
 // "+₹2,400" in warn (spent more) or "−₹1,100" in good (spent less). Not red: red text means over budget.
 function Change({ diff, before, className }) {
@@ -183,6 +186,58 @@ function ChangeCard({ transactions, mode, range, onFocus }) {
 
 const SHOWN_MERCHANTS = 7;
 
+// One merchant; clicking it lists the payments behind its total, newest first
+function Merchant({ merchant: m, top, category }) {
+  const [open, setOpen] = useState(false);
+  const payments = open ? [...m.payments].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id) : [];
+
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full flex-col gap-1.5 rounded-control py-2.5 text-left outline-none transition-colors duration-fast hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        <span className="flex w-full items-baseline justify-between gap-3">
+          <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-ink">
+            <span className="truncate">{m.name}</span>
+            <ChevronDown
+              className={cn('size-3.5 shrink-0 text-ink-faint transition-transform duration-fast', open && 'rotate-180')}
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+          </span>
+          <span className="shrink-0 text-[13px] font-semibold tabular-nums text-ink">{formatINR(m.total)}</span>
+        </span>
+        <span className="flex w-full items-center gap-3">
+          <span className="h-1.5 flex-1 rounded-full bg-track" aria-hidden="true">
+            <span className={cn('block h-full rounded-full', categoryBg(category))} style={{ width: `${(m.total / top) * 100}%` }} />
+          </span>
+          <span className="shrink-0 text-right text-xs tabular-nums text-ink-faint sm:w-40">
+            {m.count} payment{m.count === 1 ? '' : 's'}
+            {m.count > 1 && ` · avg ${formatINR(m.total / m.count)}`}
+          </span>
+        </span>
+      </button>
+      {open && (
+        <ul aria-label={`Payments to ${m.name}`} className="mb-2.5 flex flex-col gap-2 rounded-control bg-surface-2 px-3 py-2.5">
+          {payments.map((t) => (
+            <li key={t.id} className="flex items-baseline justify-between gap-3 text-[13px]">
+              <span className="flex min-w-0 flex-col">
+                <span className="text-ink">{fullDate(t.date)}</span>
+                {/* Wraps rather than truncates: the reference is at the end */}
+                <span className="break-words font-mono text-[11px] text-ink-faint">{t.narration}</span>
+              </span>
+              <span className="shrink-0 font-semibold tabular-nums text-ink">{formatTxnAmount(t)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 function MerchantList({ detail, category }) {
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? detail.merchants : detail.merchants.slice(0, SHOWN_MERCHANTS);
@@ -198,21 +253,7 @@ function MerchantList({ detail, category }) {
         className={cn('flex flex-col divide-y divide-line/60', showAll && 'max-h-[28rem] overflow-y-auto pr-3')}
       >
         {shown.map((m) => (
-          <li key={m.name} className="flex flex-col gap-1.5 py-2.5">
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="min-w-0 truncate text-sm font-medium text-ink">{m.name}</span>
-              <span className="shrink-0 text-[13px] font-semibold tabular-nums text-ink">{formatINR(m.total)}</span>
-            </div>
-            <div className="flex items-center gap-3">
-              <span className="h-1.5 flex-1 rounded-full bg-track" aria-hidden="true">
-                <span className={cn('block h-full rounded-full', categoryBg(category))} style={{ width: `${(m.total / top) * 100}%` }} />
-              </span>
-              <span className="shrink-0 text-right text-xs tabular-nums text-ink-faint sm:w-40">
-                {m.count} payment{m.count === 1 ? '' : 's'}
-                {m.count > 1 && ` · avg ${formatINR(m.total / m.count)}`}
-              </span>
-            </div>
-          </li>
+          <Merchant key={m.name} merchant={m} top={top} category={category} />
         ))}
       </ul>
       {rest.length > 0 && (

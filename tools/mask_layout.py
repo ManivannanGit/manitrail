@@ -9,6 +9,7 @@ columns are and what dates and amounts look like. Every letter becomes x and eve
 except:
   - the words of column headings and balance labels, from the fixed list in HEADING_WORDS
   - a month name, shown as Mon, and Dr / Cr next to an amount
+  - with --gpay (Google Pay PDFs), the wording Google prints on every statement, from GPAY_PHRASES
   - with --codes, the banks' own payment codes (UPI, NEFT, ...) from the fixed list in CODES
 
 It prints to this window only: it saves nothing and can't use the network. READ THE OUTPUT before
@@ -113,7 +114,7 @@ def show_row(cells, codes):
 
 # ---------- PDF ----------
 
-def pdf_layout(path, codes, limit):
+def pdf_layout(path, codes, limit, gpay=False):
     import pdfplumber
     from pdfminer.pdfdocument import PDFPasswordIncorrect
 
@@ -134,6 +135,9 @@ def pdf_layout(path, codes, limit):
             page = pdf.pages[index]
             print(f"\n--- page {index + 1}: {page.width:.0f} x {page.height:.0f} points, "
                   f"{len(page.lines)} ruled lines, {len(page.rects)} boxes, {len(page.images)} pictures")
+            if gpay:
+                gpay_page(page, limit)
+                continue
             print("    y | x:text  x:text ...   (points from the top left)")
             rows = _pdf_rows(page)
             for top, cells in rows if len(rows) <= limit else rows[: limit - 12] + [(None, [])] + rows[-12:]:
@@ -143,6 +147,66 @@ def pdf_layout(path, codes, limit):
                 heading, texts = show_row([t for _, _, t in cells], codes)
                 print(f"{top:5.0f} | " + "  ".join(f"{x0:.0f}-{x1:.0f}:{t}" for (x0, x1, _), t in zip(cells, texts))
                       + ("   <- HEADINGS" if heading else ""))
+
+
+# Wording Google Pay prints itself. Shown as it is with --gpay, wherever it appears
+GPAY_PHRASES = [
+    "Transaction statement period", "Transaction statement", "Transaction details", "Transaction ID", "Transactions",
+    "UPI Transaction ID", "UPI Ref No", "UPI Ref", "UTR", "Google Pay", "Google Transaction ID", "Date & time", "Date and time",
+    "Date", "Time", "Amount", "Status", "Sent", "Received from", "Received by", "Received", "Paid to", "Paid by", "Paid",
+    "Self transfer", "Refund", "Completed", "Successful", "Failed", "Pending", "Total", "Note", "Page", "AM", "PM",
+]
+GPAY_KEEP = re.compile(
+    r"(?<![^\W\d_])(?:" + "|".join(re.escape(p).replace(r"\ ", r"\s*") for p in sorted(GPAY_PHRASES, key=len, reverse=True))
+    + r")(?![^\W\d_])", re.IGNORECASE
+)
+
+
+def _gpay_rows(page):
+    """[(top, [(x, word)])], built from characters in the order they're drawn, as the app's reader does"""
+    rows, previous = [], None
+    for char in page.chars:
+        if char["text"].isspace():
+            previous = None
+            continue
+        row = next((r for r in rows if abs(r[0] - char["top"]) <= 2), None)
+        if row is None:
+            row = (char["top"], [])
+            rows.append(row)
+        if previous and row[1] and abs(previous["top"] - char["top"]) <= 2 and abs(char["x0"] - previous["x1"]) <= 0.05:
+            row[1][-1][1] += char["text"]
+        else:
+            row[1].append([char["x0"], char["text"]])
+        previous = char
+    return sorted(rows, key=lambda r: r[0])
+
+
+def _mask_gpay_row(words):
+    line = " ".join(w for _, w in words)
+    shown = ["9" if unicodedata.category(c)[0] == "N" else "x" if unicodedata.category(c)[0] in "LM" else hide(c) for c in line]
+    for m in MONTH_IN_DATE.finditer(line):
+        shown[m.start(2):m.end(2)] = "M" * (m.end(2) - m.start(2))
+    for m in GPAY_KEEP.finditer(line):
+        shown[m.start():m.end()] = line[m.start():m.end()]
+    out, at = [], 0
+    for x, word in words:
+        out.append(f"{x:.0f}:{''.join(shown[at:at + len(word)])}")
+        at += len(word) + 1
+    return "  ".join(out)
+
+
+def gpay_page(page, limit):
+    drawn = re.sub(r"\s+", "", "".join(c["text"] for c in page.chars)).lower()
+    laid_out = re.sub(r"\s+", "", page.extract_text() or "").lower()
+    print(f"{len(page.chars)} characters, {drawn.count('(cid:')} without a readable letter, {drawn.count(chr(0xfffd))} unknown")
+    print("Google Pay wording found (as drawn / as laid out):")
+    for phrase in ("Date & time", "Transaction details", "Amount", "Date & time Transaction details Amount",
+                   "UPI Transaction ID:", "UPI Transaction ID", "Paid to", "Paid by", "Received from", "Google Pay"):
+        key = phrase.replace(" ", "").lower()
+        print(f"  {phrase!r}: {'yes' if key in drawn else 'NO'} / {'yes' if key in laid_out else 'NO'}")
+    print("    y | x:word  x:word ...   (points from the top left)")
+    for top, words in _gpay_rows(page)[:limit]:
+        print(f"{top:5.0f} | {_mask_gpay_row(words)}")
 
 
 def _pdf_rows(page):
@@ -220,6 +284,7 @@ def main():
     parser = argparse.ArgumentParser(description="Show a statement's layout with everything in it masked")
     parser.add_argument("file", type=Path)
     parser.add_argument("--codes", action="store_true", help="keep the banks' own payment codes, such as UPI and NEFT")
+    parser.add_argument("--gpay", action="store_true", help="for a Google Pay PDF: show why the app can or can't recognise it")
     parser.add_argument("--lines", type=int, default=50, help="how many lines to show per page (default 50)")
     args = parser.parse_args()
     warnings.filterwarnings("ignore")
@@ -232,7 +297,7 @@ def main():
     print("===== MASKED LAYOUT: read all of it before you share it =====")
     try:
         if kind == ".pdf":
-            pdf_layout(args.file, args.codes, limit)
+            pdf_layout(args.file, args.codes, limit, args.gpay)
         elif kind in (".csv", ".tsv", ".txt"):
             table_layout(_csv_rows(args.file), args.codes, limit)
         elif kind in (".xls", ".xlsx"):

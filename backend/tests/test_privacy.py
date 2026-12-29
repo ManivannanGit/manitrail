@@ -20,7 +20,7 @@ import uvicorn
 from app import database, storage
 from app.ai import client
 from app.main import app
-from fakes import hdfc_pdf, locked
+from fakes import hdfc_pdf, locked, text_pdf
 
 ROOT = Path(__file__).resolve().parents[2]
 PASSWORD = 'made-up-Secret77'
@@ -215,3 +215,21 @@ def test_masked_layout_shows_nothing_real(tmp_path, kind):
     assert 'UPI-xxxxx xxxx' in _mask(path, '--codes')
     if kind != 'pdf':
         assert 'Opening Balance' in out and '99,999.99 Cr' in out and '9 Mon 9999' in out
+
+
+def test_masked_gpay_layout_shows_only_googles_wording(tmp_path):
+    path = tmp_path / 'gpay.pdf'
+    path.write_bytes(text_pdf([
+        'Transaction statement',
+        'quokka@example.com 9876543210',
+        [(37, 'Date & time'), (135, 'Transaction details'), (536, 'Amount')],
+        [(37, '01 Aug, 2026'), (135, 'Paid to Zebra Toys'), (536, '₹4,321.75')],
+        [(37, '10:53 AM'), (135, 'UPI Transaction ID: 600000000001')],
+        [(135, 'Paid by Marsupial Bank 5678')],
+    ], broken_widths=True))
+    out = _mask(path, '--gpay')
+    for secret in ('quokka', 'example', 'zebra', 'toys', 'marsupial', '9876543210', '4,321', '600000000001', '5678', 'aug', '10:53'):
+        assert secret not in out.lower(), secret
+    assert "'UPI Transaction ID:': yes" in out
+    assert 'MMM,' in out
+    assert 'x:word' in out and ':UPI ' in out and '9,999.99' in out

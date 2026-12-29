@@ -42,6 +42,7 @@ HEADING_WORDS = set("""
     forward from id in inr instrument interest limit minimum mode narration no number of opening out outstanding
     paid particulars payment payments period post posting previous purchase purchases rate ref reference remarks
     reward points rs rupees s serial sl sr statement summary the time to total tran transaction transactions
+    sol init br chqno
     txn type upi value dt withdrawal withdrawals withdraws your
 """.split())
 # A line made only of heading words is a heading if it has one of these, or one is a label
@@ -298,6 +299,12 @@ def _excel_rows(path):
     return [[("" if pd.isna(v) else str(v), "" if pd.isna(v) else type(v).__name__) for v in row] for row in frame.to_numpy()]
 
 
+def _is_text(path):
+    """Some banks' .xls downloads are tab-separated text with an Excel name"""
+    start = path.read_bytes()[:8]
+    return not start.startswith((b"PK", b"\xd0\xcf\x11\xe0", b"\x09\x08"))
+
+
 def table_layout(rows, codes, limit):
     print(f"{len(rows)} rows, {max((len(r) for r in rows), default=0)} columns\n")
     header = next((i for i, r in enumerate(rows) if is_heading_row([c for c, _ in r])), None)
@@ -343,7 +350,9 @@ def main():
     try:
         if kind == ".pdf":
             pdf_layout(args.file, args.codes, limit, args.gpay)
-        elif kind in (".csv", ".tsv", ".txt"):
+        elif kind in (".csv", ".tsv", ".txt") or (kind in (".xls", ".xlsx") and _is_text(args.file)):
+            if kind in (".xls", ".xlsx"):
+                print(f"Named {kind}, but it's really a text file")
             table_layout(_csv_rows(args.file), args.codes, limit)
         elif kind in (".xls", ".xlsx"):
             table_layout(_excel_rows(args.file), args.codes, limit)

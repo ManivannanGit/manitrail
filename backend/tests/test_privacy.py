@@ -234,3 +234,24 @@ def test_masked_gpay_layout_shows_only_googles_wording(tmp_path):
     assert 'Recognised as Google Pay: yes' in out and 'Payments read: 1. Not read: 0.' in out
     assert 'MMM,' in out
     assert 'x:word' in out and ':UPI ' in out and '9,999.99' in out
+
+
+def test_masked_layouts_of_other_banks(tmp_path):
+    """Made-up files with the kinds of headings SBI and Axis use"""
+    sbi = tmp_path / 'sbi.xls'  # tab-separated text with an Excel name
+    sbi.write_text('\n'.join([
+        'Account Name\t:Mrs QUOKKA ZEBRA', 'Account Number\t:_00000098765432101', '',
+        'Txn Date\tValue Date\tDescription\tRef No./Cheque No.\t Debit\tCredit\tBalance',
+        '1 Sep 2026\t1 Sep 2026\tTO TRANSFER-UPI/DR/600000000001/MARSUPIAL--\tTRANSFER TO 1234\t4,321.75\t \t55,678.25',
+    ]), encoding='utf-8')
+    axis = tmp_path / 'axis.csv'
+    axis.write_text('\n'.join([
+        'Name :- QUOKKA ZEBRA', 'Tran Date,CHQNO,PARTICULARS,DR,CR,BAL,SOL',
+        '01-09-2026,-,UPI/P2M/600000000001/MARSUPIAL/PAY,4321.75, ,55678.25,987',
+    ]), encoding='utf-8')
+    for path, heading in ((sbi, 'Txn Date | Value Date | Description'), (axis, 'Tran Date | CHQNO | PARTICULARS | DR | CR | BAL | SOL')):
+        out = _mask(path, '--codes')
+        assert heading in out and 'Headings: row' in out
+        for secret in ('quokka', 'zebra', 'marsupial', '4321', '4,321', '98765', '600000000001', '1234', '987'):
+            assert secret not in out.lower(), secret
+    assert 'really a text file' in _mask(sbi)

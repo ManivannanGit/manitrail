@@ -12,7 +12,7 @@ from datetime import datetime
 
 from .database import get_connection, active_db_path, row_hash, upi_hash, INVESTMENT_CATEGORY
 from .money import to_paise
-from .transfers import relink
+from .transfers import is_self_transfer, relink
 from .categorizer.rules import categorize_transaction, is_google_play
 from .categorizer.learning import get_learned_category, load_learned_merchants
 from .parser.merchant import detect_transaction_type, is_p2p_transfer
@@ -267,6 +267,38 @@ def _google_play_to_software(cursor) -> str:
     return f"{len(ids)} Google Play payments moved to Software & AI"
 
 
+def _whole_word_keywords(cursor) -> str:
+    """
+    Sort again what the rules sorted, now that short keywords no longer match inside other words
+    ('ac' put "Nandana Palace" in Home Expense). Categories set by the user, the AI or a learned
+    merchant stay.
+    """
+    load_learned_merchants()  # startup only loads them after the migrations
+    rows = cursor.execute("""
+        SELECT id, source, merchant, narration, amount_paise, category FROM transactions
+        WHERE txn_type = 'debit' AND category_source = 'rule'
+    """).fetchall()
+    moved = 0
+    for r in rows:
+        if get_learned_category(r["merchant"]) or is_self_transfer(r):
+            continue
+        category = categorize_transaction(
+            merchant=r["merchant"],
+            narration=r["narration"],
+            txn_type="debit",
+            transaction_type=detect_transaction_type(r["narration"]),
+            is_p2p=is_p2p_transfer(r["narration"], r["merchant"]),
+            amount=r["amount_paise"] / 100,
+        )
+        if category == r["category"]:
+            continue
+        cursor.execute("UPDATE transactions SET category = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (category, r["id"]))
+        if INVESTMENT_CATEGORY in (category, r["category"]):  # investments count as savings
+            cursor.execute("UPDATE transactions SET is_savings_transfer = ? WHERE id = ?", (int(category == INVESTMENT_CATEGORY), r["id"]))
+        moved += 1
+    return f"{moved} payments sorted again"
+
+
 MIGRATIONS = [
     ("money_in_paise_v1", _money_in_paise),
     ("recategorize_investments_v1", _recategorize_investments),
@@ -275,6 +307,7 @@ MIGRATIONS = [
     ("upi_ids_v1", _backfill_upi_ids),
     ("row_identity_v1", _rekey_rows),
     ("google_play_v1", _google_play_to_software),
+    ("whole_word_keywords_v1", _whole_word_keywords),
 ]
 
 

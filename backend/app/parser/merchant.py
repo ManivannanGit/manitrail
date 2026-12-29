@@ -456,7 +456,9 @@ def is_p2p_transfer(narration: str, merchant: str) -> bool:
     merchant_keywords = [
         'pvt', 'ltd', 'private', 'limited', 'india', 'services',
         'technologies', 'solutions', 'store', 'mart', 'shop',
-        'restaurant', 'cafe', 'hotel', 'hospital', 'clinic'
+        'restaurant', 'cafe', 'hotel', 'hospital', 'clinic',
+        'traders', 'trading', 'enterprise', 'agency', 'agencies', 'palace', 'centre', 'center', 'bazaar',
+        'boutique', 'interiors', 'industries', 'associates', 'contractor', 'sports', 'world'
     ]
 
     for keyword in merchant_keywords:
@@ -466,7 +468,7 @@ def is_p2p_transfer(narration: str, merchant: str) -> bool:
     # Check against category rules to avoid false positives
     # Import here to avoid circular dependency
     try:
-        from ..categorizer.rules import CATEGORY_RULES
+        from ..categorizer.rules import CATEGORY_RULES, has_keyword
 
         # Check if merchant matches any business keywords from all categories
         for category, rules in CATEGORY_RULES.items():
@@ -477,7 +479,7 @@ def is_p2p_transfer(narration: str, merchant: str) -> bool:
             # Check keywords
             if 'keywords' in rules:
                 for keyword in rules['keywords']:
-                    if keyword in merchant_lower:
+                    if has_keyword(keyword, merchant_lower):
                         return False
 
             # Check known merchants

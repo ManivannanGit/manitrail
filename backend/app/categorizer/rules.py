@@ -6,6 +6,7 @@ Rule-based categorization engine for transactions
 
 import re
 import logging
+from functools import lru_cache
 from typing import Optional
 from .learning import get_learned_category
 
@@ -40,7 +41,11 @@ CATEGORY_RULES = {
             # NEW: Missing keywords from analysis
             'chopstix', 'chinese', 'caterin', 'catering',
             'tiffin', 'noodles', 'fried rice', 'chowmein', 'hakka',
-            'paan', 'betel'
+            'paan', 'betel',
+            # South Indian and other everyday places
+            'idli', 'idly', 'dosa', 'dosai', 'vada', 'vadai', 'sambar', 'parotta', 'paratha', 'thali', 'biriyani',
+            'nandana palace', 'nandhana palace', 'udupi', 'darshini', 'ananda bhavan', 'tiffins', 'chaat', 'chai',
+            'juice', 'bakers', 'shawarma', 'ice cream', 'dining'
         ],
         'merchants': [
             'Mc Donalds', 'McDonald', 'KFC', 'Dominos', 'Pizza Hut',
@@ -133,7 +138,7 @@ CATEGORY_RULES = {
     'Bills': {
         'keywords': [
             'electricity', 'water', 'gas', 'lpg',
-            'bill', 'recharge', 'prepaid', 'postpaid',
+            'bill', 'billpay', 'billdesk', 'recharge', 'prepaid', 'postpaid',
             'mobile', 'phone', 'airtel', 'jio', 'vodafone', 'bsnl',
             'broadband', 'internet', 'wifi', 'fiber',
             'dth', 'tata sky', 'dish', 'sun direct',
@@ -176,7 +181,7 @@ CATEGORY_RULES = {
     'Healthcare': {
         'keywords': [
             'hospital', 'clinic', 'doctor', 'medical',
-            'pharmacy', 'medicine', 'drug', 'apollo',
+            'pharmacy', 'medicine', 'drug', 'chemist', 'apollo',
             'medplus', 'netmeds', '1mg', 'pharmeasy',
             'health', 'diagnostic', 'lab', 'test',
             'dental', 'dentist', 'eye care', 'optical',
@@ -291,6 +296,31 @@ for _category, _extra in LOCAL_RULES.items():
         CATEGORY_RULES[_category].setdefault(_key, []).extend(_extra.get(_key, []))
 
 
+# Short keywords turn up inside unrelated words ('ac' in "Palace", 'rug' in "Murugan", 'emi' in
+# "Chemist"), so up to this many letters they only match as a whole word, or its plural
+SHORT_KEYWORD = 4
+# Longer ones with the same trouble: "Michelle", "Seventh", "Village", "Training"
+WHOLE_WORDS = {'shell', 'event', 'villa', 'train', 'steam'}
+# Short ones that banks and shops run into the next word: "UBERINDIA", "JIOFIBER", "SEAFOOD"
+WORD_STARTS = {'uber', 'jio', 'oyo', 'kfc', 'mcd', 'bbq', 'toll', 'momo'}
+ANYWHERE = {'food', 'cafe'}
+
+
+@lru_cache(maxsize=None)
+def _keyword_pattern(keyword: str):
+    word = re.escape(keyword)
+    if keyword in WORD_STARTS:
+        return re.compile(rf'(?<![a-z]){word}')
+    if keyword in WHOLE_WORDS or (len(keyword) <= SHORT_KEYWORD and keyword not in ANYWHERE):
+        return re.compile(rf'(?<![a-z]){word}(?:e?s)?(?![a-z])')
+    return re.compile(word)
+
+
+def has_keyword(keyword: str, text: str) -> bool:
+    """Whether a rule's keyword is in this text (lowercase)"""
+    return _keyword_pattern(keyword.lower()).search(text) is not None
+
+
 def is_google_play(text: str) -> bool:
     return re.search(r'google\s*play', text, re.IGNORECASE) is not None
 
@@ -398,14 +428,14 @@ def categorize_transaction(
                 keyword_lower = keyword.lower()
 
                 # Match in merchant name (higher priority)
-                if keyword_lower in merchant_lower:
+                if has_keyword(keyword_lower, merchant_lower):
                     keyword_score = len(keyword_lower) * 10
                     if keyword_score > score:
                         score = keyword_score
                         match_info = f"keyword '{keyword}' in merchant"
 
                 # Match in narration (lower priority)
-                elif keyword_lower in narration_lower:
+                elif has_keyword(keyword_lower, narration_lower):
                     keyword_score = len(keyword_lower) * 5
                     if keyword_score > score:
                         score = keyword_score

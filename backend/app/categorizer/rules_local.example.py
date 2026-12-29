@@ -5,7 +5,7 @@ Copy this file to rules_local.py (gitignored) and add your own entries.
 They are merged into CATEGORY_RULES in rules.py when the app starts.
 Categories must already exist in rules.py.
 
-- keywords: matched anywhere in the merchant name or narration (lowercase)
+- keywords: matched in the merchant name or narration (lowercase); up to 4 letters, only as a whole word
 - merchants: matched against the whole cleaned merchant name
 """
 

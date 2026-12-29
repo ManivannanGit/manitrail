@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(~/FinanceData/**)",
+      "Edit(~/FinanceData/**)",
+      "Bash(*FinanceData*)",
+      "PowerShell(*FinanceData*)",
+      "Bash(*start-my-finance*)",
+      "PowerShell(*start-my-finance*)"
+    ]
+  }
+}

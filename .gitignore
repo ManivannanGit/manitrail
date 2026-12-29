@@ -88,8 +88,6 @@ temp/
 *.pdf
 *.xls
 *.xlsx
-!docs/*.pdf
-!examples/*.pdf
 
 # OS files
 Thumbs.db
@@ -106,3 +104,23 @@ frontend/src/config/budget.local.js
 
 # Release zips (scripts/make_release.py)
 release/
+
+# Financial data, wherever it turns up in the repo: databases, secrets, statements, bills, backups
+*.db-*
+*.db3
+*.sqlite-*
+*.sqlite3-*
+.env.*
+*.[pP][dD][fF]
+*.[cC][sS][vV]
+*.[tT][sS][vV]
+*.[xX][lL][sS]
+*.[xX][lL][sS][xXmMbB]
+*.[oO][dD][sS]
+*.rtbackup
+FinanceData/
+.claude/settings.local.json
+
+# The only exceptions: the settings template, and made-up test statements
+!.env.example
+!backend/tests/fixtures/synthetic/**

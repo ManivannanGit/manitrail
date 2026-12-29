@@ -131,6 +131,8 @@ def pdf_layout(path, codes, limit, gpay=False):
         print(f"PDF, {count} page(s)")
         if not any(p.chars for p in pdf.pages):
             sys.exit("No text in this PDF: it's a scan or a photo, which the app can't read.")
+        if gpay:
+            gpay_app_check(pdf)
         for index in sorted({0, min(1, count - 1), count - 1}):
             page = pdf.pages[index]
             print(f"\n--- page {index + 1}: {page.width:.0f} x {page.height:.0f} points, "
@@ -181,16 +183,20 @@ def _gpay_rows(page):
     return sorted(rows, key=lambda r: r[0])
 
 
-def _mask_gpay_row(words):
-    line = " ".join(w for _, w in words)
+def _mask_gpay_text(line):
     shown = ["9" if unicodedata.category(c)[0] == "N" else "x" if unicodedata.category(c)[0] in "LM" else hide(c) for c in line]
     for m in MONTH_IN_DATE.finditer(line):
         shown[m.start(2):m.end(2)] = "M" * (m.end(2) - m.start(2))
     for m in GPAY_KEEP.finditer(line):
         shown[m.start():m.end()] = line[m.start():m.end()]
+    return "".join(shown)
+
+
+def _mask_gpay_row(words):
+    shown = _mask_gpay_text(" ".join(w for _, w in words))
     out, at = [], 0
     for x, word in words:
-        out.append(f"{x:.0f}:{''.join(shown[at:at + len(word)])}")
+        out.append(f"{x:.0f}:{shown[at:at + len(word)]}")
         at += len(word) + 1
     return "  ".join(out)
 
@@ -207,6 +213,38 @@ def gpay_page(page, limit):
     print("    y | x:word  x:word ...   (points from the top left)")
     for top, words in _gpay_rows(page)[:limit]:
         print(f"{top:5.0f} | {_mask_gpay_row(words)}")
+
+
+def gpay_app_check(pdf):
+    """Run the app's own Google Pay reader on the file and print only counts and masked shapes"""
+    import logging
+    import os
+    import tempfile
+    logging.disable(logging.CRITICAL)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:  # never the app's real data folder
+        os.environ["RUPEETRAIL_DATA_DIR"] = scratch
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+        from app.parser import extract_gpay as reader
+        from app.parser.readers import _looks_like_gpay, _squash
+        first = pdf.pages[0]
+        sample = _squash((first.extract_text() or "") + "\n" + "".join(c["text"] for c in first.chars))
+        print("\n--- what the app makes of this file")
+        print(f"Recognised as Google Pay: {'yes' if _looks_like_gpay(sample) else 'NO'}")
+        read, column, pages_without, shapes = 0, None, 0, Counter()
+        for page in pdf.pages:
+            lines = reader._page_lines(page)
+            column = reader._details_column(lines) or column
+            blocks = reader._blocks(lines, column)
+            pages_without += not blocks
+            for block in blocks:
+                if reader._parse_block(block):
+                    read += 1
+                else:
+                    shape = " / ".join(_mask_gpay_text(line) for line in block["details"]) or "(no details)"
+                    shapes[f"{shape}  amount: {'yes' if block['amount'] else 'NO'}"] += 1
+        print(f"Payments read: {read}. Not read: {sum(shapes.values())}. Pages without payments: {pages_without}")
+        for shape, times in shapes.most_common(8):
+            print(f"  {times} x  {shape[:300]}")
 
 
 def _pdf_rows(page):

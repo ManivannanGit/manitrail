@@ -231,5 +231,6 @@ def test_masked_gpay_layout_shows_only_googles_wording(tmp_path):
     for secret in ('quokka', 'example', 'zebra', 'toys', 'marsupial', '9876543210', '4,321', '600000000001', '5678', 'aug', '10:53'):
         assert secret not in out.lower(), secret
     assert "'UPI Transaction ID:': yes" in out
+    assert 'Recognised as Google Pay: yes' in out and 'Payments read: 1. Not read: 0.' in out
     assert 'MMM,' in out
     assert 'x:word' in out and ':UPI ' in out and '9,999.99' in out

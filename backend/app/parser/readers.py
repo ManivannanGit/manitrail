@@ -130,8 +130,8 @@ def _hdfc_upi_id(txn: Dict) -> Optional[str]:
 
 
 def _looks_like_gpay(sample: str) -> bool:
-    # The table header and the line under every payee, whose label has changed over time (extract_gpay.py)
-    return 'date&timetransactiondetailsamount' in sample and bool(re.search(r'upi[a-z.]{2,30}:\d{12}', sample))
+    # Its table header. Not the label before each UPI ID: Google changes that one.
+    return 'date&timetransactiondetailsamount' in sample
 
 
 READERS = [

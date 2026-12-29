@@ -8,8 +8,8 @@ bank account paid. Each transaction is a block of three lines in three columns:
     10:53 AM       UPI Transaction ID: 123456789012
                    Paid by <Bank> <last 4 digits>
 
-Statements from late 2026 have another label there, which looks to be "UPI reference number:".
-Any "UPI ...:" label followed by the ID is accepted.
+Google has changed the label before the ID, so its wording doesn't matter: the line that is a
+label, a colon and a 12-digit number separates the payee above it from the bank below it.
 
 Money in reads "Received from <payer>" ... "Paid to <Bank> <last 4 digits>". Page 1
 also prints the period's total Sent and Received, which the rows are checked against.
@@ -39,9 +39,9 @@ FOOTER_START = 'Note:'
 
 DATE = re.compile(r'^\d{1,2} [A-Z][a-z]{2,3}, \d{4}$')               # 01 Aug, 2026
 AMOUNT = re.compile(r'^₹([\d,]+(?:\.\d+)?)$')                         # ₹1,500 / ₹534.44
-DETAILS = re.compile(
-    r'^(Paid to|Received from) (.+?) UPI [A-Za-z. ]{2,30}?: ?(\d{12}) (?:Paid by|Paid to) (.+)$'
-)
+PAYEE = re.compile(r'^(Paid to|Received from) (.+)$')
+ID_LINE = re.compile(r'^[^\d:]{2,50}: ?(\d{12})$')                    # UPI Transaction ID: 123456789012
+BANK = re.compile(r'^(?:Paid by|Paid to|Received by|Received in) (.+)$')
 
 # Characters on one line can sit a fraction of a point apart vertically
 SAME_LINE = 2.0
@@ -171,7 +171,7 @@ def _details_column(lines: List[List[Dict]]) -> Optional[float]:
 
 def _blocks(lines: List[List[Dict]], details_x: Optional[float]) -> List[Dict]:
     """
-    The page's transactions as {'when': [...], 'details': [...], 'amount': str}
+    The page's transactions as {'when': [...], 'details': [line, ...], 'amount': str}
 
     Only the table is read: from the line after the header to the footer note, so the
     name, phone number and email printed at the top of each page are never picked up. A page
@@ -190,7 +190,8 @@ def _blocks(lines: List[List[Dict]], details_x: Optional[float]) -> List[Dict]:
         when = [w['text'] for w in words if w['x'] < date_x]
         rest = [w for w in words if w['x'] >= date_x]
         amount = next((w['text'] for w in rest if AMOUNT.match(w['text'])), None)
-        details = [w['text'] for w in rest if not AMOUNT.match(w['text'])]
+        line = ' '.join(w['text'] for w in rest if not AMOUNT.match(w['text']))
+        details = [line] if line else []
 
         if when and DATE.match(' '.join(when)):
             blocks.append({'when': [' '.join(when)], 'details': details, 'amount': amount})
@@ -205,16 +206,20 @@ def _blocks(lines: List[List[Dict]], details_x: Optional[float]) -> List[Dict]:
 
 def _parse_block(block: Dict) -> Optional[Dict]:
     """One transaction dict, or None for a row this reader doesn't recognise"""
-    details = ' '.join(block['details'])
-    match = DETAILS.match(details)
+    lines = block['details']
+    at = next((i for i, line in enumerate(lines) if ID_LINE.match(line)), len(lines))
+    payment = PAYEE.match(' '.join(lines[:at]))
+    bank = BANK.match(' '.join(lines[at + 1:]))
     date = _parse_date(block['when'][0])
     amount = _amount(block['amount']) if block['amount'] else None
 
-    if not match or not date or not amount:
+    if not payment or not bank or not date or not amount:
         logger.warning("Unrecognised GPay row skipped")
         return None
 
-    direction, payee, upi_id, account = match.groups()
+    direction, payee = payment.groups()
+    upi_id = ID_LINE.match(lines[at]).group(1)
+    account = bank.group(1)
     txn_type = 'debit' if direction == 'Paid to' else 'credit'
     narration = gpay_narration(direction, payee, upi_id)
     merchant = extract_merchant_name(narration)

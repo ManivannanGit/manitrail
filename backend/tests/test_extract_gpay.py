@@ -116,9 +116,9 @@ def test_gpay_narration_is_upi(direction):
     assert is_p2p_transfer(narration, 'Asha Verma')
 
 
-def test_late_2026_layout(tmp_path):
+@pytest.mark.parametrize('label', ['UPI reference number', 'UTR reference number', 'Abc Übergabe Número'])
+def test_late_2026_layout(tmp_path, label):
     """The masked layout of a statement from late 2026: another UPI label, full page of rows, later page without a header"""
-    label = 'UPI reference number'
     rows = [_row(f'{d:02} Sept, 2026', '10:53 PM', 'Paid to Fresh Mart', f'4000000000{d:02}', 'Paid by Example Bank 1234', '₹99', label)
             for d in range(1, 4)]
     page_1 = [

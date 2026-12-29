@@ -123,12 +123,11 @@ def learn_merchant_category(merchant: str, category: str, source: str = 'manual'
         _learned_merchants_cache[merchant.lower()] = category
         _learned_sources[merchant.lower()] = source
 
-        logger.info(f"✓ Learned: '{merchant}' → '{category}'")
         return True
 
     except Exception as e:
         conn.rollback()
-        logger.error(f"Failed to learn merchant category: {e}")
+        logger.error(f"Failed to learn merchant category: {type(e).__name__}")
         return False
     finally:
         conn.close()
@@ -209,12 +208,11 @@ def clear_learned_merchant(merchant: str) -> bool:
             del _learned_merchants_cache[merchant_lower]
         _learned_sources.pop(merchant_lower, None)
 
-        logger.info(f"✗ Unlearned: '{merchant}'")
         return True
 
     except Exception as e:
         conn.rollback()
-        logger.error(f"Failed to clear learned merchant: {e}")
+        logger.error(f"Failed to clear learned merchant: {type(e).__name__}")
         return False
     finally:
         conn.close()

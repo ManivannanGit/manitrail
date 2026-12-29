@@ -12,6 +12,7 @@ from collections import defaultdict
 from typing import Dict, List, Optional
 
 from ..database import get_budgets, get_connection, INVESTMENT_CATEGORY
+from ..transfers import COUNTED
 from .client import chat_json, get_config
 from .privacy import shareable_merchant
 
@@ -24,7 +25,8 @@ their top merchants (business names only), and their largest payments.
 
 Notes on the data:
 - Amounts are INR. Write money as ₹ with Indian digit grouping (₹1,25,000), rounded to whole rupees.
-- "Credit Cards" = credit-card bill payments; what was bought on the card is not itemised.
+- "Credit Cards" = bill payments for cards whose own statement isn't imported, so not itemised.
+- Transfers between the person's own accounts are already left out.
 - "Loans & EMI" are fixed loan repayments.
 - "invested" (mutual funds, SIPs, insurance policies) and "other_savings" are money saved, NOT spending.
 - "money_in" is all credits (salary, refunds, transfers in), so treat it as approximate income.
@@ -58,7 +60,7 @@ When an advice item is about one spending category, set "category" to that categ
 both to null."""
 
 
-# The same shape as JSON Schema, for providers that enforce it (Anthropic)
+# The same shape as JSON Schema, which Ollama holds the reply to
 _strings = {"type": "array", "items": {"type": "string"}}
 REPLY_SCHEMA = {
     "type": "object",
@@ -149,9 +151,9 @@ def _load_rows(months: List[str]) -> List[Dict]:
     placeholders = ",".join("?" * len(months))
     rows = conn.execute(
         f"""
-        SELECT date, merchant, narration, amount, txn_type, category, is_savings_transfer
+        SELECT date, merchant, narration, amount_paise / 100.0 AS amount, txn_type, category, is_savings_transfer
         FROM transactions
-        WHERE is_excluded = 0 AND substr(date, 1, 7) IN ({placeholders})
+        WHERE {COUNTED} AND substr(date, 1, 7) IN ({placeholders})
         """,
         months,
     ).fetchall()
@@ -234,7 +236,7 @@ def build_payload(period: str) -> Optional[Dict]:
     """Aggregate-only snapshot of a period. This dict is exactly what gets sent to the AI."""
     conn = get_connection()
     available = [r[0] for r in conn.execute(
-        "SELECT DISTINCT substr(date, 1, 7) FROM transactions WHERE is_excluded = 0 ORDER BY 1"
+        f"SELECT DISTINCT substr(date, 1, 7) FROM transactions WHERE {COUNTED} ORDER BY 1"
     ).fetchall()]
     conn.close()
 

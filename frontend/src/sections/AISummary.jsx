@@ -26,11 +26,8 @@ const PRIMARY =
   'inline-flex items-center gap-1.5 rounded-control bg-accent px-3.5 py-2 text-[13px] font-semibold text-accent-fg transition-colors duration-fast hover:bg-accent-hover disabled:opacity-60';
 const TEXT_BUTTON = 'inline-flex items-center gap-1 text-[13px] font-semibold text-accent hover:text-accent-hover';
 
-const isLocal = (status) => status?.provider === 'ollama';
-
-// Where the data goes, said plainly next to the button that sends it
-const sendsTo = (status) =>
-  isLocal(status) ? 'It runs on your computer with Ollama.' : 'It sends this period’s totals and business names to your AI provider.';
+// Where the data goes, said plainly next to the button
+const WHERE = 'It runs on your computer with Ollama.';
 
 // SQLite CURRENT_TIMESTAMP is UTC without a zone marker
 const toDate = (ts) => new Date(`${ts.replace(' ', 'T')}Z`);
@@ -66,7 +63,7 @@ function SetupNote() {
     <div className="flex items-center gap-3 rounded-card border border-dashed border-line px-4 py-3 text-[13px] text-ink-muted">
       <Sparkles className="size-4 shrink-0 text-accent" strokeWidth={1.8} aria-hidden="true" />
       <p className="min-w-0 flex-1">
-        Add your own AI key for a short written summary of each period, with ways to save.{' '}
+        Turn on AI with Ollama, on this computer, for a short written summary of each period, with ways to save.{' '}
         <Link to="/settings" className="font-semibold text-accent hover:text-accent-hover">
           Set up AI
         </Link>
@@ -83,11 +80,11 @@ function SetupNote() {
   );
 }
 
-function Writing({ status }) {
+function Writing() {
   return (
     <p role="status" className="flex items-center gap-2 text-[13px] text-ink-muted">
       <Loader2 className="size-4 animate-spin text-accent" aria-hidden="true" />
-      Writing the summary… {isLocal(status) ? 'a local model can take a minute or two.' : 'this usually takes 10–30 seconds.'}
+      Writing the summary… a local model can take a minute or two.
     </p>
   );
 }
@@ -104,7 +101,7 @@ function ErrorLine() {
 
 // Update / Rewrite, with the "out of date" tag when the transactions changed since
 function RewriteButton({ insight }) {
-  const { status, generate } = useInsight();
+  const { generate } = useInsight();
   return (
     <span className="flex items-center gap-3">
       {insight.stale && (
@@ -112,7 +109,7 @@ function RewriteButton({ insight }) {
           Out of date
         </Pill>
       )}
-      <button type="button" onClick={generate} className={OUTLINE} title={sendsTo(status)}>
+      <button type="button" onClick={generate} className={OUTLINE} title={WHERE}>
         <RefreshCw className="size-3.5" strokeWidth={2} aria-hidden="true" />
         {insight.stale ? 'Update' : 'Rewrite'}
       </button>
@@ -148,12 +145,12 @@ function OtherPeriods() {
 
 // No summary for this period yet: what it is, where the data goes, the button
 function WritePrompt() {
-  const { status, generate } = useInsight();
+  const { generate } = useInsight();
   const { label } = usePeriod();
   return (
     <div className="flex flex-col items-start gap-3">
       <p className="max-w-2xl text-sm text-ink-muted">
-        A short written read of {label}: what went well, what to watch, and ways to save. {sendsTo(status)}
+        A short written read of {label}: what went well, what to watch, and ways to save. {WHERE}
       </p>
       <button type="button" onClick={generate} className={PRIMARY}>
         <Sparkles className="size-3.5" strokeWidth={2} aria-hidden="true" />
@@ -200,7 +197,7 @@ export function AIBriefCard() {
         {insight && !writing && <RewriteButton insight={insight} />}
       </CardHeader>
 
-      {writing && <Writing status={status} />}
+      {writing && <Writing />}
       {!writing && !result && <WritePrompt />}
       <ErrorLine />
 
@@ -334,7 +331,6 @@ function WaysToSaveCard({ advice }) {
 
 // Earlier versions, the disclaimer, and exactly what gets sent
 function AboutCard({ insight, shown, onVersion, payload }) {
-  const { status } = useInsight();
   const [open, setOpen] = useState(false);
   const versions = insight?.versions ?? [];
 
@@ -344,9 +340,7 @@ function AboutCard({ insight, shown, onVersion, payload }) {
       <ul className="flex flex-col gap-2 text-[13px] text-ink-muted">
         <li>Written by AI from your totals: it can be wrong, so check the numbers before acting on them.</li>
         <li>
-          {isLocal(status)
-            ? 'Your AI runs on your computer with Ollama: nothing leaves it.'
-            : 'Totals and business names go to your own account with your AI provider, so they can link them to you. Never account numbers, balances or the names of people you pay.'}{' '}
+          Your AI runs on your computer with Ollama: nothing leaves it.{' '}
           <Link to="/settings" className="font-semibold text-accent hover:text-accent-hover">
             What they see
           </Link>
@@ -424,7 +418,7 @@ export function AIAnalysis() {
         <CurveCorner className="stroke-accent/35" />
         <CardHeader band id="ai-off-title" title="AI is off" icon={Sparkles} subtitle="Everything else in RupeeTrail works without it" />
         <p className="max-w-2xl text-sm text-ink-muted">
-          With your own key (DeepSeek, OpenAI or Anthropic), or Ollama running on your computer, the AI writes a short read of
+          With Ollama running on your computer, the AI writes a short read of
           each period: what went well, what to watch, and ways to save, with one-click budgets.
         </p>
         <div>
@@ -452,7 +446,7 @@ export function AIAnalysis() {
         >
           {insight && !writing && <RewriteButton insight={insight} />}
         </CardHeader>
-        {writing && <Writing status={status} />}
+        {writing && <Writing />}
         {!writing && !result && <WritePrompt />}
         <ErrorLine />
         {version.error && (

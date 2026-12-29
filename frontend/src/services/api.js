@@ -11,24 +11,14 @@ const api = axios.create({
   },
 });
 
-// Upload PDF file
-export const uploadPDF = async (file) => {
-  const formData = new FormData();
-  formData.append('file', file);
-
-  const response = await api.post('/upload', formData, {
-    headers: {
-      'Content-Type': 'multipart/form-data',
-    },
-  });
-  return response.data;
-};
-
 // Upload PDF file with real-time progress streaming
-export const uploadPDFWithProgress = (file, onProgress) => {
+// password: for a locked PDF; sent to the app on this computer in the request body, never kept.
+// An error with needsPassword set means the file is locked, or the password was wrong.
+export const uploadPDFWithProgress = (file, onProgress, password = '') => {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
     formData.append('file', file);
+    if (password) formData.append('password', password);
 
     // Use fetch for SSE support
     fetch(`${API_BASE_URL}/upload-stream`, {
@@ -44,6 +34,7 @@ export const uploadPDFWithProgress = (file, onProgress) => {
         const decoder = new TextDecoder();
 
         let finalResult = null;
+        let pending = ''; // an event can arrive split over two reads
 
         const readStream = () => {
           reader.read().then(({ done, value }) => {
@@ -58,10 +49,11 @@ export const uploadPDFWithProgress = (file, onProgress) => {
             }
 
             // Decode the chunk
-            const chunk = decoder.decode(value, { stream: true });
+            pending += decoder.decode(value, { stream: true });
 
             // Parse SSE events (format: "data: {...}\n\n")
-            const lines = chunk.split('\n');
+            const lines = pending.split('\n');
+            pending = lines.pop();
             for (const line of lines) {
               if (line.startsWith('data: ')) {
                 try {
@@ -69,7 +61,7 @@ export const uploadPDFWithProgress = (file, onProgress) => {
 
                   // Check for error
                   if (data.error) {
-                    reject(new Error(data.error));
+                    reject(Object.assign(new Error(data.error), { needsPassword: Boolean(data.needs_password) }));
                     reader.cancel();
                     return;
                   }
@@ -89,13 +81,15 @@ export const uploadPDFWithProgress = (file, onProgress) => {
                       removed: data.removed,
                       inBankStatement: data.in_bank_statement,
                       notInBankStatement: data.not_in_bank_statement,
+                      maybeTransfers: data.maybe_transfers,
+                      balance: data.balance,
                       source: data.source,
                       message: `Successfully processed ${data.filename}`,
                       elapsed: data.elapsed,
                     };
                   }
                 } catch (e) {
-                  console.error('Failed to parse SSE data:', e, line);
+                  console.error('Failed to read a progress update:', e.name);
                 }
               }
             }
@@ -197,6 +191,9 @@ export const toggleTransactionSavings = async (transactionId, isSavings) => {
   return response.data;
 };
 
+// Whether a row only moved money between the user's own accounts (or paid a card bill)
+export const markTransfer = async (transactionId, isTransfer) =>
+  (await api.patch(`/transactions/${transactionId}/transfer?is_transfer=${isTransfer}`)).data;
 
 // Monthly recurring payments detected from history (EMIs, SIPs, subscriptions, card bills)
 export const getRecurring = async () => {
@@ -204,15 +201,14 @@ export const getRecurring = async () => {
   return response.data;
 };
 
-// ==================== AI (bring your own key) ====================
+// ==================== AI (Ollama on this computer) ====================
 
-// Providers, which one is on, models; keys come back only as a hint ("••••1234")
 export const getAISettings = async () => (await api.get('/ai/settings')).data;
 
-// { provider|null, api_key?: null keeps / "" removes, model?, base_url? }
+// { provider: 'ollama'|null, model?, base_url? }
 export const saveAISettings = async (settings) => (await api.put('/ai/settings', settings)).data;
 
-// A tiny request with these settings (a key left out = the saved one)
+// A tiny request with these settings
 export const testAI = async (settings) => (await api.post('/ai/test', settings, { timeout: 60000 })).data;
 
 export const getOllamaModels = async (baseUrl) =>

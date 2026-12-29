@@ -13,7 +13,7 @@ from datetime import date
 
 from . import storage
 from .database import bulk_insert_transactions, init_db, sample_active, save_budgets, use_sample
-from .migrations import mark_migrations_done
+from .migrations import mark_migrations_done, run_migrations
 from .categorizer.learning import load_learned_merchants
 from .parser.extract_excel import extract_hdfc_transactions_excel
 from .sample_data import write_statement
@@ -71,6 +71,8 @@ def start() -> dict:
 def clear() -> dict:
     """Back to the user's own data; the sample database is deleted"""
     _switch(False)
+    init_db()  # started on the sample, the real database hasn't been opened or upgraded yet
+    run_migrations()
     storage.SAMPLE_DB_PATH.unlink(missing_ok=True)
     logger.info("Sample data cleared")
     return {"active": False}

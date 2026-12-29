@@ -9,19 +9,22 @@ RupeeTrail runs on your own computer. There is no RupeeTrail server, account or 
 - The statement file is deleted once its transactions are saved, unless you turn on "Keep a copy of statement files".
 - Settings → Your data → "Delete all transactions" removes your transactions. Deleting the `data/` folder removes everything.
 
-## AI (optional)
+- A PDF's password is used once, in memory, to read that file. It's never saved or written to a log.
+- Log messages have counts and the kind of problem, never payees, amounts, file names or text from a statement.
 
-RupeeTrail works fully without AI. If you add your own key for an AI provider (DeepSeek, OpenAI or Anthropic):
+## The network
 
-- Something is sent **only when you press an AI button**. Nothing is sent in the background.
-- **AI summary** sends: money in, spending, investments and savings for the period and the one before, spending per category, your budgets, your top business payees, and your five largest payments (a payment to a person shows only as "a person").
-- **Review payees** sends: business names, each with its category, number of payments and average amount.
-- **Never sent:** your name, account numbers, balances, the bank's descriptions, dated transactions, or the names of people you pay.
-- It goes to **your own account** with that provider, so they can link it to you. How long they keep it, and whether they use it to train their models, is set by their terms, not ours.
-- Your key is saved in `backend/.env` on your computer and is never shown in the app after saving.
-- With **Ollama**, the AI runs on your computer and nothing leaves it.
+- The app listens on `127.0.0.1` only, and refuses requests that come from other websites open in your browser.
+- The screens load nothing from the internet (no CDN, no web fonts), and tell the browser not to let them.
+- Installing and updating use the internet (Python and Node packages). None of your data is involved.
 
-Every AI screen has "Show exactly what gets sent" so you can check before sending.
+## AI (optional, off by default)
+
+RupeeTrail works fully without AI. The only AI it can use is **Ollama running on this computer**:
+
+- Only an address on this computer is accepted (`localhost`, `127.0.0.1` or `::1`). Requests skip any proxy and don't follow redirects.
+- Ollama's "cloud" models run on its servers, so RupeeTrail leaves them out and refuses them.
+- The model is asked only when you press an AI button, and every AI screen has "Show exactly what gets sent".
 
 ## Not financial advice
 

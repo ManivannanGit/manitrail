@@ -15,12 +15,14 @@ database.import_statement uses both to keep one row per payment.
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Callable, Dict, List, Optional
 
 import pandas as pd
 import pdfplumber
 from pdfminer.pdfdocument import PDFPasswordIncorrect
 
+from ..balance import Summary, check_balance
 from .extract import extract_hdfc_transactions
 from .extract_excel import extract_hdfc_transactions_excel
 from .extract_gpay import extract_gpay_transactions
@@ -39,12 +41,29 @@ class UnrecognisedStatement(ValueError):
     """The file isn't a statement RupeeTrail can read; the message is shown to the user"""
 
 
+class PasswordNeeded(UnrecognisedStatement):
+    """The file is locked. The password is only ever passed along in memory: never stored or logged"""
+
+
+NEEDS_PASSWORD = "This PDF is password-protected. Enter its password to read it."
+WRONG_PASSWORD = "That password doesn't open this PDF. Check it and try again."
+LOCKED_EXCEL = (
+    "This Excel file is password-protected, which RupeeTrail can't open. Save a copy without the "
+    "password in Excel (File, Info, Protect Workbook), or use the PDF version."
+)
+SCANNED = (
+    "This PDF is a scan or a photo: it has pictures of pages but no text to read. RupeeTrail doesn't "
+    "guess at scans. Download the statement from your bank's website or app instead."
+)
+
+
 @dataclass(frozen=True)
 class Coverage:
-    """A complete bank statement: every transaction on this account between these dates"""
+    """A complete bank or card statement: every transaction on this account between these dates"""
     account: str    # bank and last 4 digits, the way GPay names accounts: 'HDFC Bank 6722'
     start: str      # YYYY-MM-DD
     end: str
+    kind: str = 'bank'   # or 'card'
 
 
 @dataclass(frozen=True)
@@ -53,11 +72,13 @@ class Reader:
     label: str                             # shown to the user, e.g. 'HDFC Bank statement'
     file_types: tuple                      # extensions it takes, without the dot
     detect: Callable[[str], bool]          # sample text (squashed, see _squash) -> is it ours?
-    extract: Callable[..., List[Dict]]     # (path, progress_callback=None) -> transactions
+    extract: Callable[..., List[Dict]]     # (path, progress_callback=None) -> transactions; PDFs also take password=
     # Bank statements only: what the statement covers, from the sample text as read
     coverage: Optional[Callable[[str], Optional[Coverage]]] = None
     # A row's UPI ID, when the reader doesn't set 'upi_id' itself
     upi_id: Optional[Callable[[Dict], Optional[str]]] = None
+    # The opening and closing balance the statement prints, from the whole file's text lines
+    summary: Optional[Callable[[List[str]], Optional[Summary]]] = None
 
 
 @dataclass
@@ -65,6 +86,7 @@ class Statement:
     reader: Reader
     transactions: List[Dict]
     coverage: Optional[Coverage]
+    balance: Dict      # balance.check_balance's result
 
 
 def _looks_like_hdfc(sample: str) -> bool:
@@ -85,6 +107,20 @@ def _hdfc_coverage(sample: str) -> Optional[Coverage]:
     return Coverage(f'HDFC Bank {account.group(1)[-4:]}', iso[0], iso[1])
 
 
+def _hdfc_summary(lines: List[str]) -> Optional[Summary]:
+    """
+    The "Statement summary" at the end: a line of headings (Opening Balance, Dr Count, Cr Count,
+    Debits, Credits, Closing Bal) with a line of six numbers under it
+    """
+    for heading, values in zip(lines, lines[1:]):
+        squashed = _squash(heading)
+        if 'openingbalance' in squashed and 'closingbal' in squashed:
+            numbers = [n.replace(',', '') for n in re.findall(r'-?[\d,]+(?:\.\d+)?', values)]
+            if len(numbers) == 6:
+                return Summary(opening=Decimal(numbers[0]), closing=Decimal(numbers[5]))
+    return None
+
+
 def _hdfc_upi_id(txn: Dict) -> Optional[str]:
     # For a UPI payment, HDFC's Chq./Ref.No. is the 12-digit UPI ID padded to 16 digits
     ref = (txn.get('ref_no') or '').strip()
@@ -100,9 +136,9 @@ def _looks_like_gpay(sample: str) -> bool:
 
 READERS = [
     Reader('hdfc', 'HDFC Bank statement', ('pdf',), _looks_like_hdfc, extract_hdfc_transactions,
-           coverage=_hdfc_coverage, upi_id=_hdfc_upi_id),
+           coverage=_hdfc_coverage, upi_id=_hdfc_upi_id, summary=_hdfc_summary),
     Reader('hdfc', 'HDFC Bank statement', ('xls', 'xlsx'), _looks_like_hdfc, extract_hdfc_transactions_excel,
-           coverage=_hdfc_coverage, upi_id=_hdfc_upi_id),
+           coverage=_hdfc_coverage, upi_id=_hdfc_upi_id, summary=_hdfc_summary),
     Reader('gpay', 'Google Pay statement', ('pdf',), _looks_like_gpay, extract_gpay_transactions),
 ]
 
@@ -114,7 +150,19 @@ def _squash(text: str) -> str:
     return re.sub(r'\s+', '', text).lower()
 
 
-def _sample(path: str, file_type: str) -> str:
+def _open_pdf(path: str, password: Optional[str]):
+    try:
+        return pdfplumber.open(path, password=password or '')
+    except PDFPasswordIncorrect:
+        raise PasswordNeeded(WRONG_PASSWORD if password else NEEDS_PASSWORD) from None
+
+
+def _refuse_scan(pdf):
+    if not any(page.chars for page in pdf.pages) and any(page.images for page in pdf.pages):
+        raise UnrecognisedStatement(SCANNED)
+
+
+def _sample(path: str, file_type: str, password: Optional[str] = None) -> str:
     """
     The start of the file as text: the first PDF page, or the first Excel rows
 
@@ -123,20 +171,38 @@ def _sample(path: str, file_type: str) -> str:
     """
     try:
         if file_type == 'pdf':
-            with pdfplumber.open(path) as pdf:
+            with _open_pdf(path, password) as pdf:
                 if not pdf.pages:
                     return ''
+                _refuse_scan(pdf)
                 page = pdf.pages[0]
                 return (page.extract_text() or '') + '\n' + ''.join(c['text'] for c in page.chars)
+        _refuse_locked_excel(path, file_type)
         df = pd.read_excel(path, sheet_name=0, header=None, nrows=EXCEL_SAMPLE_ROWS)
         return ' '.join(str(v) for v in df.to_numpy().ravel() if pd.notna(v))
-    except PDFPasswordIncorrect:
-        raise UnrecognisedStatement(
-            "This PDF is password-protected. Download the statement again without a password, "
-            "or use the Excel version."
-        )
+    except UnrecognisedStatement:
+        raise
     except Exception as e:
+        if 'encrypted' in str(e).lower():
+            raise UnrecognisedStatement(LOCKED_EXCEL) from None
         raise UnrecognisedStatement(f"Couldn't open this file ({e}). Is it a statement downloaded from your bank?")
+
+
+def _refuse_locked_excel(path: str, file_type: str):
+    # A locked .xlsx is an encrypted package inside the old Office container, not a zip
+    if file_type == 'xlsx':
+        with open(path, 'rb') as f:
+            if f.read(8) == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' and b'E\0n\0c\0r\0y\0p\0t' in f.read():
+                raise UnrecognisedStatement(LOCKED_EXCEL)
+
+
+def _lines(path: str, file_type: str, password: Optional[str]) -> List[str]:
+    """The whole file as lines of text, for the summary at its end"""
+    if file_type == 'pdf':
+        with _open_pdf(path, password) as pdf:
+            return [line for page in pdf.pages for line in (page.extract_text() or '').splitlines()]
+    df = pd.read_excel(path, sheet_name=0, header=None)
+    return [' '.join(str(v) for v in row if pd.notna(v)) for row in df.to_numpy()]
 
 
 def _pick(sample: str, file_type: str) -> Reader:
@@ -149,21 +215,24 @@ def _pick(sample: str, file_type: str) -> Reader:
     )
 
 
-def pick_reader(path: str, file_type: str) -> Reader:
+def pick_reader(path: str, file_type: str, password: Optional[str] = None) -> Reader:
     """The reader for this file, or UnrecognisedStatement if none recognises it"""
-    return _pick(_sample(path, file_type), file_type)
+    return _pick(_sample(path, file_type, password), file_type)
 
 
-def read_statement(path: str, file_type: str, progress_callback=None) -> Statement:
+def read_statement(path: str, file_type: str, progress_callback=None, password: Optional[str] = None) -> Statement:
     """
     Recognise the file and read it: its transactions, each with 'source' (and 'account'
-    and 'upi_id' where known), and what it covers if it's a bank statement
+    and 'upi_id' where known), what it covers if it's a bank statement,
+    and whether it adds up
 
-    Raises UnrecognisedStatement if no reader recognises it or it has no transactions.
+    Raises UnrecognisedStatement if no reader recognises it or it has no transactions,
+    and PasswordNeeded for a locked PDF without the right password.
     """
-    sample = _sample(path, file_type)
+    sample = _sample(path, file_type, password)
     reader = _pick(sample, file_type)
-    transactions = reader.extract(path, progress_callback)
+    unlock = {'password': password} if file_type == 'pdf' and password else {}
+    transactions = reader.extract(path, progress_callback, **unlock)
     if not transactions:
         raise UnrecognisedStatement(NO_TRANSACTIONS)
 
@@ -174,4 +243,5 @@ def read_statement(path: str, file_type: str, progress_callback=None) -> Stateme
             txn.setdefault('account', coverage.account)
         if reader.upi_id:
             txn.setdefault('upi_id', reader.upi_id(txn))
-    return Statement(reader, transactions, coverage)
+    summary = reader.summary(_lines(path, file_type, password)) if reader.summary else None
+    return Statement(reader, transactions, coverage, check_balance(transactions, summary))

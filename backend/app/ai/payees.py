@@ -18,6 +18,7 @@ from typing import Dict, List, Optional
 from ..database import get_connection, bulk_update_categories
 from ..categorizer.rules import get_all_categories
 from ..payee_rules import rule_payee_name
+from ..transfers import COUNTED
 from ..categorizer.learning import learn_merchant_category, taught_by_user
 from .client import chat_json
 from .privacy import shareable_merchant
@@ -78,7 +79,7 @@ def _candidates() -> Dict:
     """Business payees (debits grouped by cleaned name), biggest spend first; possible people skipped"""
     conn = get_connection()
     rows = conn.execute(
-        "SELECT merchant, narration, amount, category, category_source FROM transactions WHERE txn_type = 'debit' AND is_excluded = 0"
+        f"SELECT merchant, narration, amount_paise / 100.0 AS amount, category, category_source FROM transactions WHERE txn_type = 'debit' AND {COUNTED}"
     ).fetchall()
     names = _display_names(conn)
     conn.close()

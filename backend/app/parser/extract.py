@@ -18,7 +18,7 @@ from ..categorizer.rules import categorize_transaction
 logger = logging.getLogger(__name__)
 
 
-def extract_hdfc_transactions(pdf_path: str, progress_callback=None) -> List[Dict]:
+def extract_hdfc_transactions(pdf_path: str, progress_callback=None, password: str = '') -> List[Dict]:
     """
     Extract transactions from HDFC bank statement PDF
 
@@ -55,12 +55,12 @@ def extract_hdfc_transactions(pdf_path: str, progress_callback=None) -> List[Dic
     if not pdf_path.exists():
         raise FileNotFoundError(f"PDF file not found: {pdf_path}")
 
-    logger.info(f"Extracting transactions from: {pdf_path}")
+    logger.info("Reading an HDFC PDF")
 
     transactions = []
 
     try:
-        with pdfplumber.open(pdf_path) as pdf:
+        with pdfplumber.open(pdf_path, password=password) as pdf:
             total_pages = len(pdf.pages)
 
             # Report initial stage
@@ -101,7 +101,7 @@ def extract_hdfc_transactions(pdf_path: str, progress_callback=None) -> List[Dic
                         # No transactions found
                         logger.debug(f"No transactions found on page {page_num}")
                 except Exception as e:
-                    logger.warning(f"Text line extraction failed on page {page_num}: {e}")
+                    logger.warning(f"Text line extraction failed on page {page_num}: {type(e).__name__}")
                     # NOTE: Table extraction fallback is disabled - it doesn't handle continuation lines across pages
                     # If text line extraction fails, we skip the page rather than using buggy table extraction
 
@@ -113,7 +113,7 @@ def extract_hdfc_transactions(pdf_path: str, progress_callback=None) -> List[Dic
         return transactions
 
     except Exception as e:
-        logger.error(f"Failed to process PDF: {e}")
+        logger.error(f"Failed to process PDF: {type(e).__name__}")
         raise ValueError(f"Could not parse PDF: {e}")
 
 
@@ -153,7 +153,7 @@ def _find_deposit_column_bounds(page) -> Optional[tuple]:
         return None
 
     except Exception as e:
-        logger.warning(f"Error finding deposit column bounds: {e}")
+        logger.warning(f"Error finding deposit column bounds: {type(e).__name__}")
         return None
 
 
@@ -189,13 +189,13 @@ def _has_deposit_at_y_position(page, y_position: float, deposit_bounds: tuple, t
                 # Check if it's actually a number (deposit amount)
                 text = word['text'].replace(',', '').replace('.', '')
                 if text.replace('-', '').isdigit():
-                    logger.debug(f"Deposit found at Y={y_position}: {word['text']}")
+                    logger.debug("Deposit found")
                     return True
 
         return False
 
     except Exception as e:
-        logger.warning(f"Error checking deposit at Y position: {e}")
+        logger.warning(f"Error checking deposit at Y position: {type(e).__name__}")
         return False
 
 
@@ -290,7 +290,6 @@ def _extract_from_text_lines(page, deposit_bounds: Optional[tuple] = None) -> Li
             elif not found_first_transaction:
                 # Skip this line (it's a continuation from previous page)
                 skipped_lines += 1
-                logger.debug(f"Skipping continuation line from previous page: {text[:60]}...")
 
     # Don't forget last transaction
     if current_txn:
@@ -325,7 +324,7 @@ def _extract_from_text_lines(page, deposit_bounds: Optional[tuple] = None) -> Li
             if txn:
                 transactions.append(txn)
         except Exception as e:
-            logger.warning(f"Failed to parse transaction: {e}")
+            logger.warning(f"Failed to parse transaction: {type(e).__name__}")
             continue
 
     return transactions
@@ -458,7 +457,7 @@ def _extract_from_table(page) -> List[Dict]:
             if txn:
                 transactions.append(txn)
         except Exception as e:
-            logger.warning(f"Failed to parse transaction row: {e}")
+            logger.warning(f"Failed to parse transaction row: {type(e).__name__}")
             continue
 
     return transactions
@@ -544,9 +543,6 @@ def _merge_multiline_rows(table: List[List[str]]) -> List[Dict]:
         logger.debug(f"Processing row {row_idx} with {len(row)} columns")
 
         # DEBUG: Show raw column data BEFORE splitting
-        logger.debug(f"Row {row_idx}: RAW row[0] (Date column) = {repr(row[0])}")
-        logger.debug(f"Row {row_idx}: RAW row[1] (Narration column) = {repr(row[1][:200] if row[1] else '')}")
-        logger.debug(f"Row {row_idx}: RAW row[2] (Ref No column) = {repr(row[2][:200] if row[2] else '')}")
 
         # NEW APPROACH: Split by newlines but PRESERVE blank positions
         # This allows us to know which narration lines are continuations (blank date)
@@ -559,8 +555,6 @@ def _merge_multiline_rows(table: List[List[str]]) -> List[Dict]:
         balances_raw = [b.strip() for b in str(row[6] or '').split('\n')]
 
         logger.debug(f"Row {row_idx}: {len(dates_raw)} date slots, {len(narrations_raw)} narration lines")
-        logger.debug(f"Row {row_idx}: dates_raw = {dates_raw}")
-        logger.debug(f"Row {row_idx}: narrations_raw (first 3) = {narrations_raw[:3]}")
 
         # Use reference numbers as transaction anchors
         # Reference numbers are unique per transaction (15 ref_nos = 15 transactions)
@@ -622,6 +616,8 @@ def _remove_disclaimer_text(narration: str) -> str:
     """
     # Define disclaimer markers (start of disclaimer text)
     disclaimer_markers = [
+        'STATEMENTSUMMARY',
+        'STATEMENT SUMMARY',
         '*Closing',
         'Closingbalance',
         'Contentsofthisstatement',
@@ -662,7 +658,7 @@ def _parse_transaction_row(raw: Dict) -> Optional[Dict]:
     # Parse date
     date = _parse_date(raw['date'])
     if not date:
-        logger.warning(f"Invalid date: {raw['date']}")
+        logger.warning("Row skipped: its date doesn't parse")
         return None
 
     # Parse amounts
@@ -750,11 +746,11 @@ def _parse_date(date_str: str) -> Optional[str]:
             dt = datetime(int(year), int(month), int(day))
             return dt.strftime('%Y-%m-%d')
 
-        logger.warning(f"Unrecognized date format: {date_str}")
+        logger.warning("Unrecognised date format")
         return None
 
     except ValueError as e:
-        logger.warning(f"Invalid date: {date_str} - {e}")
+        logger.warning("Invalid date")
         return None
 
 
@@ -788,7 +784,7 @@ def _parse_amount(amount_str: str) -> Optional[float]:
         return float(clean)
 
     except ValueError as e:
-        logger.warning(f"Could not parse amount: {amount_str} - {e}")
+        logger.warning("Could not parse an amount")
         return None
 
 
@@ -822,7 +818,7 @@ def _extract_from_text(page) -> List[Dict]:
                     if txn:
                         transactions.append(txn)
                 except Exception as e:
-                    logger.warning(f"Failed to parse text transaction: {e}")
+                    logger.warning(f"Failed to parse text transaction: {type(e).__name__}")
 
             # Start new transaction
             current_txn = line
@@ -837,7 +833,7 @@ def _extract_from_text(page) -> List[Dict]:
             if txn:
                 transactions.append(txn)
         except Exception as e:
-            logger.warning(f"Failed to parse text transaction: {e}")
+            logger.warning(f"Failed to parse text transaction: {type(e).__name__}")
 
     return transactions
 

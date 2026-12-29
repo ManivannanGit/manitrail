@@ -8,6 +8,7 @@ import Switch from '@/components/kit/Switch';
 import { formatINR, formatTxnAmount } from '@/lib/money';
 import { cn } from '@/lib/utils';
 import { payeeName } from '@/lib/payee';
+import { isTransfer, maybeTransfer } from '@/lib/transactions';
 import { SetByLine } from '@/components/transactions/SetBy';
 
 const longDate = (iso) =>
@@ -25,7 +26,7 @@ function Fact({ label, children }) {
 // One transaction in full: category, flags, and the line exactly as the bank printed it.
 // The page does the saving (onCategory / onExclude / onSavings return promises) and passes
 // the refreshed transaction back in.
-export default function TransactionDialog({ transaction: t, categories, onClose, onCategory, onExclude, onSavings }) {
+export default function TransactionDialog({ transaction: t, categories, onClose, onCategory, onExclude, onSavings, onTransfer, peer = null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
@@ -80,6 +81,7 @@ export default function TransactionDialog({ transaction: t, categories, onClose,
               </span>
               {excluded && <Pill tone="neutral">Left out of totals</Pill>}
               {savings && <Pill tone="accent">Counted as savings</Pill>}
+              {isTransfer(t) && <Pill tone="neutral">Own transfer, not in totals</Pill>}
             </div>
 
             <dl className="grid grid-cols-2 gap-x-5 gap-y-4">
@@ -99,6 +101,12 @@ export default function TransactionDialog({ transaction: t, categories, onClose,
                 </Fact>
               </div>
               {t.balance != null && <Fact label="Balance after">{formatINR(t.balance, { paise: t.balance % 1 !== 0 })}</Fact>}
+              {t.account && <Fact label="Account">{t.account}</Fact>}
+              {peer && (
+                <Fact label="Other half">
+                  {peer.account || payeeName(peer)}, {formatTxnAmount(peer)}
+                </Fact>
+              )}
               {t.ref_no && (
                 <Fact label="Reference">
                   <span className="break-all font-mono text-[13px]">{t.ref_no}</span>
@@ -113,7 +121,39 @@ export default function TransactionDialog({ transaction: t, categories, onClose,
               </p>
             </div>
 
+            {maybeTransfer(t) && (
+              <div className="flex flex-col gap-2.5 rounded-control border border-line bg-surface-2 px-3 py-3 text-sm">
+                <p className="text-ink">
+                  The same amount {isCredit ? 'left' : 'reached'} another of your accounts around this day. Is this a transfer between
+                  them? Until you say so, it counts in your totals.
+                </p>
+                <div className="flex gap-2">
+                  {[
+                    ['Yes, a transfer', true],
+                    ['No, count it', false],
+                  ].map(([text, value]) => (
+                    <button
+                      key={text}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => run(() => onTransfer(t, value))}
+                      className="rounded-control border border-line bg-surface px-3 py-1.5 text-[13px] font-semibold text-accent transition-colors duration-fast hover:border-accent disabled:opacity-60"
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-col gap-2 border-t border-line pt-4">
+              <Switch
+                checked={isTransfer(t)}
+                disabled={busy}
+                onChange={(v) => run(() => onTransfer(t, v))}
+                title="Between my own accounts"
+                hint="Or a payment towards a card whose statement you import. Neither spending nor income"
+              />
               {!isCredit && (
                 <Switch
                   checked={savings}
@@ -128,7 +168,7 @@ export default function TransactionDialog({ transaction: t, categories, onClose,
                 disabled={busy}
                 onChange={(v) => run(() => onExclude([t], v))}
                 title="Leave out of totals"
-                hint="For moves between your own accounts, refunds that cancel out, or mistakes"
+                hint="For refunds that cancel out, or mistakes"
               />
             </div>
 

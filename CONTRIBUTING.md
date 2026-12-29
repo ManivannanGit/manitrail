@@ -31,7 +31,9 @@ cd frontend && npm run lint && npm run build
 
 ## Ground rules for the code
 
-- **Nothing leaves the computer** unless the user presses an AI button. No analytics, no remote fonts or scripts, no calls home. The app listens on `127.0.0.1` only.
-- Anything sent to an AI provider goes through `backend/app/ai/privacy.py`, and if what's sent changes, the "What the AI sees" text in Settings and `PRIVACY.md` change with it.
+- **Nothing leaves the computer.** AI is Ollama on this computer only. No analytics, no remote fonts or scripts, no calls home. The app listens on `127.0.0.1` only.
+- Anything given to the AI goes through `backend/app/ai/privacy.py`.
+- Money is stored and added up in whole paise (`backend/app/money.py`), never floats.
+- Log messages never contain payees, amounts, file names or statement text (`tests/test_privacy.py` checks).
 - In the screens, colours come from the tokens in `frontend/src/theme/tokens.css` (classes like `bg-surface`, `text-ink`, `text-accent`), never hex codes or Tailwind palette colours, so light and dark both work.
 - Money is shown with Indian grouping (`₹1,34,340`) through `frontend/src/lib/money.js`.

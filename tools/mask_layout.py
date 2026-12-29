@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""
+Show the layout of a statement without showing what's in it
+
+    backend\\venv\\Scripts\\python tools\\mask_layout.py "path\\to\\statement.pdf"
+
+Run this yourself, on your own computer. It reads one PDF, Excel or CSV file and prints where the
+columns are and what dates and amounts look like. Every letter becomes x and every digit becomes 9,
+except:
+  - the words of column headings and balance labels, from the fixed list in HEADING_WORDS
+  - a month name, shown as Mon, and Dr / Cr next to an amount
+  - with --codes, the banks' own payment codes (UPI, NEFT, ...) from the fixed list in CODES
+
+It prints to this window only: it saves nothing and can't use the network. READ THE OUTPUT before
+sharing it. The number of digits still shows how big an amount is, and the number of letters how
+long a name is, so remove any line you'd rather not share.
+"""
+
+import argparse
+import getpass
+import re
+import socket
+import sys
+import unicodedata
+import warnings
+from collections import Counter
+from pathlib import Path
+
+
+def _no_network(*args, **kwargs):
+    raise RuntimeError("This script doesn't use the network.")
+
+
+socket.socket = _no_network
+socket.create_connection = _no_network
+
+# The only words ever printed as they are, and only in a heading or a balance label
+HEADING_WORDS = set("""
+    a account ac amount amt and at available balance bal bank branch brought by card carried charges cheque chq
+    closing count cr credit credits currency date dated debit debits deposit deposits description details dr due
+    forward from id in inr instrument interest limit minimum mode narration no number of opening out outstanding
+    paid particulars payment payments period post posting previous purchase purchases rate ref reference remarks
+    reward points rs rupees s serial sl sr statement summary the time to total tran transaction transactions
+    txn type upi value dt withdrawal withdrawals withdraws your
+""".split())
+# A line made only of heading words is a heading if it has one of these, or one is a label
+KEY_WORDS = {"date", "narration", "description", "particulars", "remarks", "details", "debit", "credit", "withdrawal",
+             "withdrawals", "deposit", "deposits", "balance", "bal", "amount", "amt", "txn", "transaction"}
+LABEL = re.compile(
+    r"^\W*((?:opening|closing|previous|available|total|minimum|statement|payment|account|credit|debit)\s*"
+    r"(?:balance|bal|amount|payment|due|date|period|no|number|limit|debits?|credits?|from)"
+    r"(?:\s*(?:due|date|no|number))?)\b", re.IGNORECASE
+)
+CODES = {"UPI", "NEFT", "IMPS", "RTGS", "ATM", "POS", "ACH", "NACH", "ECS", "ECOM", "BIL", "INFT", "CLG", "CHQ", "EMI",
+         "NWD", "AWB", "BBPS", "INT", "MMT", "VPS", "IPS", "TRANSFER", "BY", "TO", "CR", "DR", "P2A", "P2M", "SI"}
+MONTHS = r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+MONTH_IN_DATE = re.compile(rf"(?<=\d)([\s\-/.,]*)({MONTHS})(?=[\s\-/.,']*\d)", re.IGNORECASE)
+AMOUNT_SIDE = re.compile(r"(?<=\d)(\s*\(?)(cr|dr)\b(?=\.?\)?\s*$|\.?\)?\s)", re.IGNORECASE)
+
+
+def hide(text):
+    """Every letter to x and every digit to 9, in any script; punctuation stays"""
+    out = []
+    for ch in text:
+        kind = unicodedata.category(ch)
+        out.append("9" if kind[0] == "N" else "x" if kind[0] in "LM" else " " if ch.isspace() else "?" if kind[0] == "C" else ch)
+    return "".join(out)
+
+
+def _split_words(letters):
+    """'withdrawalamt' -> True if it is heading words run together"""
+    ok = [True] + [False] * len(letters)
+    for end in range(1, len(letters) + 1):
+        ok[end] = any(ok[start] and letters[start:end] in HEADING_WORDS and (end - start > 1 or len(letters) == 1)
+                      for start in range(max(0, end - 14), end))
+    return ok[-1]
+
+
+def _is_heading_text(text):
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    return bool(words) and not re.search(r"\d", text) and all(_split_words(w) for w in words)
+
+
+def is_heading_row(cells):
+    """A row of column headings: at least three, all from the fixed list, one a key word"""
+    filled = [c for c in cells if c.strip()]
+    text = " ".join(filled).lower()
+    return len(re.findall(r"\S+", text)) >= 3 and all(_is_heading_text(c) for c in filled) and any(k in text for k in KEY_WORDS)
+
+
+def mask(text, codes=False):
+    """A masked copy of one piece of text that isn't a heading"""
+    text = " ".join(str(text).split())
+    label = LABEL.match(text)
+    keep = [(label.start(1), label.end(1), None)] if label else []
+    keep += [(m.start(2), m.end(2), "Mon") for m in MONTH_IN_DATE.finditer(text)]
+    keep += [(m.start(2), m.end(2), None) for m in AMOUNT_SIDE.finditer(text)]
+    if codes:
+        keep += [(m.start(), m.end(), None) for m in re.finditer(r"(?<![^\W_])[A-Za-z0-9]+(?![^\W_])", text) if m.group().upper() in CODES]
+    out, at = [], 0
+    for start, end, instead in sorted(keep, key=lambda k: k[:2]):
+        if start < at:
+            continue
+        out += [hide(text[at:start]), instead or text[start:end]]
+        at = end
+    return "".join(out + [hide(text[at:])])
+
+
+def show_row(cells, codes):
+    heading = is_heading_row(cells)
+    return heading, [" ".join(c.split()) if heading else mask(c, codes) for c in cells]
+
+
+# ---------- PDF ----------
+
+def pdf_layout(path, codes, limit):
+    import pdfplumber
+    from pdfminer.pdfdocument import PDFPasswordIncorrect
+
+    try:
+        pdf = pdfplumber.open(path)
+    except PDFPasswordIncorrect:
+        print("Password needed: yes")
+        try:
+            pdf = pdfplumber.open(path, password=getpass.getpass("PDF password (not shown, not saved): "))
+        except PDFPasswordIncorrect:
+            sys.exit("That password doesn't open this file.")
+    with pdf:
+        count = len(pdf.pages)
+        print(f"PDF, {count} page(s)")
+        if not any(p.chars for p in pdf.pages):
+            sys.exit("No text in this PDF: it's a scan or a photo, which the app can't read.")
+        for index in sorted({0, min(1, count - 1), count - 1}):
+            page = pdf.pages[index]
+            print(f"\n--- page {index + 1}: {page.width:.0f} x {page.height:.0f} points, "
+                  f"{len(page.lines)} ruled lines, {len(page.rects)} boxes, {len(page.images)} pictures")
+            print("    y | x:text  x:text ...   (points from the top left)")
+            rows = _pdf_rows(page)
+            for top, cells in rows if len(rows) <= limit else rows[: limit - 12] + [(None, [])] + rows[-12:]:
+                if top is None:
+                    print(f"      ... {len(rows) - limit} more lines like these ...")
+                    continue
+                heading, texts = show_row([t for _, _, t in cells], codes)
+                print(f"{top:5.0f} | " + "  ".join(f"{x0:.0f}-{x1:.0f}:{t}" for (x0, x1, _), t in zip(cells, texts))
+                      + ("   <- HEADINGS" if heading else ""))
+
+
+def _pdf_rows(page):
+    """[(top, [(x0, x1, text)])]: words on a line, joined when only a space apart"""
+    rows = []
+    for word in sorted(page.extract_words(), key=lambda w: (w["top"], w["x0"])):
+        if not rows or abs(rows[-1][0] - word["top"]) > 3:
+            rows.append((word["top"], []))
+        rows[-1][1].append((word["x0"], word["x1"], word["text"]))
+    joined = []
+    for top, words in rows:
+        cells = []
+        for x0, x1, text in sorted(words):
+            if cells and x0 - cells[-1][1] < 4.5:
+                cells[-1] = (cells[-1][0], max(x1, cells[-1][1]), f"{cells[-1][2]} {text}")
+            else:
+                cells.append((x0, x1, text))
+        joined.append((top, cells))
+    return joined
+
+
+# ---------- Excel and CSV ----------
+
+def _csv_rows(path):
+    import csv
+    raw = path.read_bytes()
+    for encoding in ("utf-8-sig", "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "cp1252", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    first = text[:20000]
+    separator = max(",;\t|", key=first.count)
+    print(f"CSV, {encoding}, separated by {separator!r}")
+    return [[(c, "text") for c in row] for row in csv.reader(text.splitlines(), delimiter=separator)]
+
+
+def _excel_rows(path):
+    import pandas as pd
+    book = pd.read_excel(path, sheet_name=None, header=None)
+    print(f"Excel ({path.suffix.lower()}), {len(book)} sheet(s); showing the first")
+    frame = next(iter(book.values()))
+    return [[("" if pd.isna(v) else str(v), "" if pd.isna(v) else type(v).__name__) for v in row] for row in frame.to_numpy()]
+
+
+def table_layout(rows, codes, limit):
+    print(f"{len(rows)} rows, {max((len(r) for r in rows), default=0)} columns\n")
+    header = next((i for i, r in enumerate(rows) if is_heading_row([c for c, _ in r])), None)
+    print(f"Headings: {'not found' if header is None else f'row {header + 1}'}\n")
+
+    first = min(len(rows), (header or 0) + limit // 2)
+    shown = list(range(first)) + list(range(max(first, len(rows) - 12), len(rows)))
+    before = -1
+    for i in shown:
+        if i != before + 1:
+            print(f"      ... {i - before - 1} more rows ...")
+        before = i
+        _, texts = show_row([c for c, _ in rows[i]], codes)
+        print(f"{i + 1:5} | " + " | ".join(texts))
+
+    if header is None:
+        return
+    print("\nWhat each column holds under the headings (kind of cell, then its most common patterns):")
+    for column, (title, _) in enumerate(rows[header]):
+        cells = [r[column] for r in rows[header + 1:] if column < len(r) and r[column][0].strip()]
+        kinds = Counter(kind for _, kind in cells)
+        patterns = Counter(re.sub(r"9+", lambda m: m.group()[:4], mask(c, codes))[:40] for c, _ in cells)
+        print(f"  {column + 1}. {title.strip() or '(no heading)'}: {len(cells)} filled, {dict(kinds)}")
+        for pattern, times in patterns.most_common(4):
+            print(f"       {times} x  {pattern}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Show a statement's layout with everything in it masked")
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--codes", action="store_true", help="keep the banks' own payment codes, such as UPI and NEFT")
+    parser.add_argument("--lines", type=int, default=50, help="how many lines to show per page (default 50)")
+    args = parser.parse_args()
+    warnings.filterwarnings("ignore")
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    if not args.file.is_file():
+        sys.exit("No such file.")
+
+    kind, limit = args.file.suffix.lower(), max(args.lines, 20)
+    print("===== MASKED LAYOUT: read all of it before you share it =====")
+    try:
+        if kind == ".pdf":
+            pdf_layout(args.file, args.codes, limit)
+        elif kind in (".csv", ".tsv", ".txt"):
+            table_layout(_csv_rows(args.file), args.codes, limit)
+        elif kind in (".xls", ".xlsx"):
+            table_layout(_excel_rows(args.file), args.codes, limit)
+        else:
+            sys.exit("Give it a PDF, Excel or CSV file.")
+    except Exception as e:
+        # The error's own text could quote the file
+        sys.exit(f"Couldn't read this file ({type(e).__name__}). Is it locked, or open in another program?")
+    print("\n===== END. Check for anything you recognise, and delete it before sharing =====")
+
+
+if __name__ == "__main__":
+    main()

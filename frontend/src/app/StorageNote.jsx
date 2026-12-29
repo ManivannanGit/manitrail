@@ -17,7 +17,7 @@ export function StorageFacts({ info, file = false, onSettings }) {
     <ul className="flex list-disc flex-col gap-1 pl-4 text-xs leading-relaxed text-ink-muted marker:text-ink-faint">
       <li>
         Everything happens on your computer. RupeeTrail opens in your browser, but reading statements and saving your data
-        happen here too. Nothing goes online unless you turn on AI.
+        happen here too. Nothing goes online.
       </li>
       <li>
         Transactions are saved in <FolderPath>{info?.data_dir || 'the data folder next to the app'}</FolderPath>.

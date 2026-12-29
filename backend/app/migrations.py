@@ -7,9 +7,12 @@ The database is backed up before any pending migration runs.
 
 import shutil
 import logging
+from collections import Counter
 from datetime import datetime
 
-from .database import get_connection, active_db_path, upi_hash, INVESTMENT_CATEGORY
+from .database import get_connection, active_db_path, row_hash, upi_hash, INVESTMENT_CATEGORY
+from .money import to_paise
+from .transfers import relink
 from .categorizer.rules import categorize_transaction
 from .categorizer.learning import get_learned_category, load_learned_merchants
 from .parser.merchant import detect_transaction_type, is_p2p_transfer
@@ -27,7 +30,7 @@ def _recategorize_investments(cursor) -> str:
     """
     overridden = {row[0] for row in cursor.execute("SELECT transaction_id FROM category_overrides")}
     rows = cursor.execute("""
-        SELECT id, merchant, narration, amount, category
+        SELECT id, merchant, narration, amount_paise, category
         FROM transactions
         WHERE txn_type = 'debit'
     """).fetchall()
@@ -46,7 +49,7 @@ def _recategorize_investments(cursor) -> str:
             txn_type='debit',
             transaction_type=detect_transaction_type(narration),
             is_p2p=is_p2p_transfer(narration, row['merchant']),
-            amount=abs(row['amount']),
+            amount=abs(row['amount_paise']) / 100,
         )
 
         is_investment = new_category == INVESTMENT_CATEGORY and row['category'] != INVESTMENT_CATEGORY
@@ -82,7 +85,7 @@ def _move_to_software_ai(cursor) -> str:
     """
     target = "Software & AI"
     rows = cursor.execute("""
-        SELECT id, merchant, narration, amount, category
+        SELECT id, merchant, narration, amount_paise, category
         FROM transactions
         WHERE txn_type = 'debit' AND category != ?
     """, (target,)).fetchall()
@@ -94,7 +97,7 @@ def _move_to_software_ai(cursor) -> str:
             merchant=row['merchant'],
             narration=row['narration'],
             txn_type='debit',
-            amount=abs(row['amount']),
+            amount=abs(row['amount_paise']) / 100,
             use_learned=False,
         )
         if rules_category == target:
@@ -144,7 +147,7 @@ def _backfill_category_source(cursor) -> str:
                 (merchant, category),
             )
 
-    rows = cursor.execute("SELECT id, merchant, narration, amount, txn_type, category FROM transactions").fetchall()
+    rows = cursor.execute("SELECT id, merchant, narration, amount_paise, txn_type, category FROM transactions").fetchall()
     manual, ai = [], []
     for row in rows:
         if row['id'] in overridden:
@@ -156,7 +159,7 @@ def _backfill_category_source(cursor) -> str:
             txn_type=row['txn_type'],
             transaction_type=detect_transaction_type(row['narration']),
             is_p2p=is_p2p_transfer(row['narration'], row['merchant']),
-            amount=abs(row['amount']),
+            amount=abs(row['amount_paise']) / 100,
             use_learned=False,
         )
         if rules_category == row['category']:
@@ -198,11 +201,64 @@ def _backfill_upi_ids(cursor) -> str:
     return f"UPI ID on {rekeyed} of {upi} UPI rows"
 
 
+def _money_in_paise(cursor) -> str:
+    """
+    Amounts were stored as REAL rupees; store them as whole paise. Runs before the other
+    migrations, which read the new columns. A new database already has them.
+    """
+    def columns(table):
+        return {row['name'] for row in cursor.execute(f"PRAGMA table_info({table})")}
+
+    converted = 0
+    for table, old, required in (
+        ('transactions', 'amount', True), ('transactions', 'balance', False), ('budgets', 'monthly_limit', True)
+    ):
+        if old not in columns(table):
+            continue
+        new = f"{old}_paise"
+        if new not in columns(table):  # left over from an upgrade that was cut off
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {new} INTEGER{' NOT NULL DEFAULT 0' if required else ''}")
+        rows = cursor.execute(f"SELECT rowid AS id, {old} AS value FROM {table}").fetchall()
+        cursor.executemany(f"UPDATE {table} SET {new} = ? WHERE rowid = ?", [(to_paise(r['value']), r['id']) for r in rows])
+        cursor.execute(f"ALTER TABLE {table} DROP COLUMN {old}")
+        converted += len(rows)
+    return f"{converted} amounts converted"
+
+
+def _rekey_rows(cursor) -> str:
+    """
+    Rows without a UPI ID were told apart by date, amount and payee, which merged equal payments
+    on one day, and the two halves of a transfer between accounts. Give them the new identity
+    (database.row_hash). Rows from before accounts were stored take the account of a later import
+    of the same source when there is only one, so importing their statement again skips them.
+    """
+    accounts = {}
+    for row in cursor.execute("SELECT DISTINCT source, account FROM statement_coverage").fetchall():
+        accounts.setdefault(row['source'], set()).add(row['account'])
+    seen, rekeyed = Counter(), 0
+    rows = cursor.execute("""
+        SELECT id, source, account, date, txn_type, amount_paise, balance_paise, merchant
+        FROM transactions WHERE upi_id IS NULL ORDER BY id
+    """).fetchall()
+    for row in rows:
+        known = accounts.get(row['source'], set())
+        account = row['account'] or (next(iter(known)) if len(known) == 1 else row['source'])
+        parts = (account, row['date'], row['txn_type'], row['amount_paise'], row['balance_paise'], row['merchant'])
+        first = row_hash(*parts)
+        seen[first] += 1
+        cursor.execute("UPDATE OR IGNORE transactions SET hash = ? WHERE id = ?", (row_hash(*parts, nth=seen[first]), row['id']))
+        rekeyed += cursor.rowcount
+    found = relink(cursor)
+    return f"{rekeyed} rows given a new identity, {found['transfers']} transfers found"
+
+
 MIGRATIONS = [
+    ("money_in_paise_v1", _money_in_paise),
     ("recategorize_investments_v1", _recategorize_investments),
     ("software_ai_v1", _move_to_software_ai),
     ("category_source_v1", _backfill_category_source),
     ("upi_ids_v1", _backfill_upi_ids),
+    ("row_identity_v1", _rekey_rows),
 ]
 
 

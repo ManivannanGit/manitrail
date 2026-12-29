@@ -1,1 +1,1 @@
-"""AI features (DeepSeek): spending insights and categorization suggestions"""
+"""AI features (Ollama on this computer): spending insights and categorization suggestions"""

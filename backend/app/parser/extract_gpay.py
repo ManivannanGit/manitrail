@@ -46,7 +46,7 @@ SAME_LINE = 2.0
 SAME_WORD = 0.05
 
 
-def extract_gpay_transactions(pdf_path: str, progress_callback=None) -> List[Dict]:
+def extract_gpay_transactions(pdf_path: str, progress_callback=None, password: str = '') -> List[Dict]:
     """
     Extract transactions from a Google Pay statement PDF
 
@@ -68,7 +68,7 @@ def extract_gpay_transactions(pdf_path: str, progress_callback=None) -> List[Dic
     totals = None
 
     try:
-        with pdfplumber.open(pdf_path) as pdf:
+        with pdfplumber.open(pdf_path, password=password) as pdf:
             total_pages = len(pdf.pages)
             if progress_callback:
                 progress_callback(0, total_pages, 0, "Opening PDF...")
@@ -92,7 +92,7 @@ def extract_gpay_transactions(pdf_path: str, progress_callback=None) -> List[Dic
                 progress_callback(total_pages, total_pages, len(transactions), "Processing complete!")
 
     except Exception as e:
-        logger.error(f"Failed to process GPay PDF: {e}")
+        logger.error(f"Failed to process GPay PDF: {type(e).__name__}")
         raise ValueError(f"Could not parse PDF: {e}")
 
     if skipped:
@@ -197,7 +197,7 @@ def _parse_block(block: Dict) -> Optional[Dict]:
     amount = _amount(block['amount']) if block['amount'] else None
 
     if not match or not date or not amount:
-        logger.warning(f"Unrecognised GPay row on {block['when'][0]}")
+        logger.warning("Unrecognised GPay row skipped")
         return None
 
     direction, payee, upi_id, account = match.groups()
@@ -255,7 +255,4 @@ def _check_totals(transactions: List[Dict], totals: Optional[tuple]):
     sent = round(sum(t['amount'] for t in transactions if t['txn_type'] == 'debit'), 2)
     received = round(sum(t['amount'] for t in transactions if t['txn_type'] == 'credit'), 2)
     if (sent, received) != totals:
-        logger.warning(
-            f"GPay rows add up to sent {sent}, received {received}; "
-            f"the statement says sent {totals[0]}, received {totals[1]}"
-        )
+        logger.warning("The GPay rows don't add up to the statement's own sent and received totals")

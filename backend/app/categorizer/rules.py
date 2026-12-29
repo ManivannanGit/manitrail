@@ -332,7 +332,6 @@ def categorize_transaction(
     # 0. Check if we've learned this merchant from user corrections (HIGHEST PRIORITY)
     learned_category = get_learned_category(merchant) if use_learned else None
     if learned_category:
-        logger.debug(f"✓ Learned match: '{merchant}' → '{learned_category}'")
         return learned_category
 
     # 1. ATM withdrawal (highest priority)
@@ -362,7 +361,6 @@ def categorize_transaction(
     # Small repeated amounts likely indicate food/snacks/groceries
     smart_category = _get_smart_category_by_amount(amount, merchant_lower, narration_lower)
     if smart_category:
-        logger.debug(f"Smart heuristic: '{merchant}' -> '{smart_category}' (amount: ₹{amount})")
         return smart_category
 
     # 4. Score-based matching for all other categories
@@ -413,10 +411,8 @@ def categorize_transaction(
 
     # Return best match or default to Other
     if best_category:
-        logger.debug(f"Matched '{merchant}' to '{best_category}' (score: {best_score}, {best_match_info})")
         return best_category
     else:
-        logger.debug(f"No category match for '{merchant}', defaulting to 'Other'")
         return 'Other'
 
 

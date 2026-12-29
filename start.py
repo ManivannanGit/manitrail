@@ -225,7 +225,7 @@ def run_dev():
     web = subprocess.Popen([shutil.which("npm"), "run", "dev"], cwd=FRONTEND)
     try:
         if wait_for(DEV_API_PORT, "/health", api):
-            say(f"\n  Screens: http://localhost:{PORT}   API: http://localhost:{DEV_API_PORT}/docs")
+            say(f"\n  Screens: http://localhost:{PORT}   API: http://localhost:{DEV_API_PORT}")
             say("  Ctrl+C stops both.\n")
             webbrowser.open(f"http://localhost:{PORT}")
         api.wait()

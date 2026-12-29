@@ -29,7 +29,7 @@ of Indian UPI and NEFT lines, and keeps everything on your computer.
 
 RupeeTrail reads the statement you download from your bank and turns it into a report: what came in, what went out, where it went, how your budgets are doing and what repeats every month. It cleans up the cryptic lines banks print (`UPI-MC DONALDS-MCDONALDS.4117…@HDFCBANK-…`) into names you recognise and sorts them into categories.
 
-It runs on your computer. There's no account, no sign-in and no server: your statements and transactions never leave your machine. AI is optional and only runs when you press a button, with your own key.
+It runs on your computer. There's no account, no sign-in and no server: your statements and transactions never leave your machine. AI is optional, off by default, and only ever runs on your computer (Ollama).
 
 > **Bank support:** RupeeTrail reads **HDFC Bank** statements (PDF and Excel) and **Google Pay** statements (PDF). More banks are planned; see [adding a bank](docs/adding-a-bank.md).
 
@@ -40,7 +40,10 @@ It runs on your computer. There's no account, no sign-in and no server: your sta
 - **Categories that learn.** Rules sort most payments; change one and RupeeTrail remembers that payee next time. UPI payments to people are kept apart from businesses.
 - **Budgets** per category and a monthly savings target, with what's over, near or under.
 - **Recurring payments**: subscriptions, EMIs, SIPs and bills, and what's coming up next.
-- **Optional AI, your own key** (DeepSeek, OpenAI, Anthropic, or Ollama running on your computer): a written summary of the period with ways to save, and a review of payee names and categories. Every AI screen shows exactly what gets sent before you send it.
+- **Optional AI on your own computer** (Ollama): a written summary of the period with ways to save, and a review of payee names and categories. There is no cloud AI.
+- **Locked PDFs**: the password is used once, in memory, and never saved. Scanned PDFs are refused rather than guessed at.
+- **A check on every bank statement**: opening balance + money in − money out = closing balance, with a warning when it doesn't.
+- **Transfers between your own accounts** and payments towards an imported card don't count as spending or income.
 - **Light and dark**, and it works on a phone-sized window.
 
 <p align="center">
@@ -70,10 +73,10 @@ In HDFC NetBanking, open your account statement, pick the months you want and do
 ## Your data
 
 - Everything is saved in the `data` folder inside the RupeeTrail folder. Settings shows the exact path, and `RUPEETRAIL_DATA_DIR` in `backend/.env` can move it.
-- Nothing is collected: no analytics, no tracking, no accounts. RupeeTrail only talks to the internet if you turn on AI, and only when you press an AI button.
+- Nothing is collected: no analytics, no tracking, no accounts. Once installed, RupeeTrail doesn't talk to the internet at all.
 - To remove everything, delete the `data` folder.
 
-Read [PRIVACY.md](PRIVACY.md) for exactly what the AI features send.
+Read [PRIVACY.md](PRIVACY.md) for the details.
 
 ## Run from the source code
 

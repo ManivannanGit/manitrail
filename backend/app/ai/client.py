@@ -1,25 +1,25 @@
 """
-AI provider client: bring your own key
+AI on this computer only, through Ollama. Off unless the user turns it on.
 
-The provider and its key live in backend/.env (never sent back to the browser):
-  AI_PROVIDER=none|deepseek|openai|anthropic|ollama
-  <PROVIDER>_API_KEY, and optional <PROVIDER>_MODEL / <PROVIDER>_BASE_URL overrides
-The file is read on every call, so changes apply without a restart. Older setups with only
-DEEPSEEK_API_KEY keep working as DeepSeek.
+There is no cloud provider, and the address can only be this computer's: _local_base refuses any
+other, requests skip the system's proxy and don't follow redirects, and Ollama's own "cloud"
+models (which it forwards to ollama.com) are left out and refused.
 
-DeepSeek and OpenAI speak the OpenAI chat API and Ollama its own (plain HTTP below, so Ollama
-can switch thinking off and enforce the JSON schema); Anthropic has its own adapter
-(anthropic_provider.py, official SDK).
+The choice lives in backend/.env:
+  AI_PROVIDER=none|ollama, and optional OLLAMA_MODEL / OLLAMA_BASE_URL
+The file is read on every call, so changes apply without a restart.
 """
 
-import os
-import json
 import asyncio
+import json
 import logging
-import urllib.request
+import os
+import re
 import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values, set_key, unset_key
 
@@ -27,47 +27,26 @@ logger = logging.getLogger(__name__)
 
 ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 
-PROVIDERS = {
-    "deepseek": {
-        "label": "DeepSeek",
-        "kind": "openai",
-        "needs_key": True,
-        "model": "deepseek-chat",
-        "base_url": "https://api.deepseek.com",
-        "key_url": "https://platform.deepseek.com/api_keys",
-        "privacy_url": "https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html",
-    },
-    "openai": {
-        "label": "OpenAI",
-        "kind": "openai",
-        "needs_key": True,
-        "model": "gpt-5-mini",
-        "base_url": "https://api.openai.com/v1",
-        "key_url": "https://platform.openai.com/api-keys",
-        "privacy_url": "https://openai.com/policies/privacy-policy/",
-    },
-    "anthropic": {
-        "label": "Anthropic (Claude)",
-        "kind": "anthropic",
-        "needs_key": True,
-        "model": "claude-opus-5",
-        "base_url": None,
-        "key_url": "https://console.anthropic.com/settings/keys",
-        "privacy_url": "https://www.anthropic.com/legal/privacy",
-    },
-    "ollama": {
-        "label": "Ollama (on your computer)",
-        "kind": "ollama",
-        "needs_key": False,
-        "model": "llama3.1",
-        "base_url": "http://localhost:11434",
-        "key_url": "https://ollama.com/download",
-    },
-}
+PROVIDER = "ollama"
+LABEL = "Ollama (on your computer)"
+DEFAULT_MODEL = "llama3.1"
+DEFAULT_BASE_URL = "http://localhost:11434"
+
+NOT_LOCAL = "The Ollama address must be on this computer, like http://localhost:11434."
+CLOUD_MODEL = "That model runs on Ollama's servers, not on your computer, so it can't be used here."
 
 
 class AIError(Exception):
     """User-facing error from the AI integration"""
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+# Straight to this computer: no proxy, and nowhere else if the answer is "go there instead"
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirects)
 
 
 def _env() -> dict:
@@ -78,73 +57,67 @@ def _read(env: dict, name: str) -> str:
     return (env.get(name) or os.getenv(name) or "").strip()
 
 
-def _var(provider: str, what: str) -> str:
-    return f"{provider.upper()}_{what}"
+def _local_base(url: str) -> str:
+    """The address without a trailing slash or /v1, or AIError if it isn't this computer"""
+    try:
+        parts = urlsplit(url)
+        local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1") and not parts.username
+    except ValueError:
+        local = False
+    if not local:
+        raise AIError(NOT_LOCAL)
+    base = url.rstrip("/")
+    return base[:-3] if base.endswith("/v1") else base
 
 
-def active_provider(env: Optional[dict] = None) -> Optional[str]:
-    """The chosen provider id, or None when AI is off"""
-    env = _env() if env is None else env
-    chosen = _read(env, "AI_PROVIDER").lower()
-    if chosen in PROVIDERS:
-        return chosen
-    if not chosen and _read(env, "DEEPSEEK_API_KEY"):
-        return "deepseek"  # set up before AI_PROVIDER existed
-    return None
+def _is_cloud(name: str, details: Optional[dict] = None) -> bool:
+    """'gpt-oss:120b-cloud', 'glm-4.6:cloud', or a model Ollama says lives on another host"""
+    details = details or {}
+    return bool(re.search(r"[:-]cloud$", name, re.IGNORECASE) or details.get("remote_host") or details.get("remote_model"))
 
 
-def get_config(provider: Optional[str] = None, overrides: Optional[dict] = None) -> dict:
-    """Everything needed to call a provider (the active one by default); includes the key"""
+def get_config(overrides: Optional[dict] = None, provider: Optional[str] = None) -> dict:
+    """The provider, model and address to use; provider None means AI is off"""
     env = _env()
-    provider = provider or active_provider(env)
-    if provider is None:
-        return {"provider": None, "api_key": "", "model": None, "base_url": None}
-    spec = PROVIDERS[provider]
+    provider = provider or _read(env, "AI_PROVIDER").lower()
+    if provider != PROVIDER:
+        return {"provider": None, "label": None, "model": None, "base_url": None}
     overrides = {k: v for k, v in (overrides or {}).items() if v}
     return {
-        "provider": provider,
-        "kind": spec["kind"],
-        "label": spec["label"],
-        "needs_key": spec["needs_key"],
-        "api_key": overrides.get("api_key") or _read(env, _var(provider, "API_KEY")),
-        "model": overrides.get("model") or _read(env, _var(provider, "MODEL")) or spec["model"],
-        "base_url": (overrides.get("base_url") or _read(env, _var(provider, "BASE_URL")) or spec["base_url"] or "").rstrip("/"),
+        "provider": PROVIDER,
+        "label": LABEL,
+        "model": overrides.get("model") or _read(env, "OLLAMA_MODEL") or DEFAULT_MODEL,
+        "base_url": overrides.get("base_url") or _read(env, "OLLAMA_BASE_URL") or DEFAULT_BASE_URL,
     }
 
 
 def is_configured() -> bool:
-    config = get_config()
-    return config["provider"] is not None and (bool(config["api_key"]) or not config["needs_key"])
+    return get_config()["provider"] is not None
 
 
 def settings_view() -> dict:
-    """What the Settings screen shows: never the key itself, only its last 4 characters"""
+    """What the Settings screen shows"""
     env = _env()
-    providers = []
-    for pid, spec in PROVIDERS.items():
-        key = _read(env, _var(pid, "API_KEY"))
-        providers.append({
-            "id": pid,
-            "label": spec["label"],
-            "needs_key": spec["needs_key"],
-            "key_saved": bool(key),
-            "key_hint": f"••••{key[-4:]}" if len(key) >= 8 else ("••••" if key else None),
-            "model": _read(env, _var(pid, "MODEL")) or None,
-            "default_model": spec["model"],
-            "base_url": _read(env, _var(pid, "BASE_URL")) or None,
-            "default_base_url": spec["base_url"],
-            "key_url": spec["key_url"],
-            "privacy_url": spec.get("privacy_url"),
-        })
-    return {"provider": active_provider(env), "configured": is_configured(), "providers": providers}
+    return {
+        "provider": get_config()["provider"],
+        "configured": is_configured(),
+        "providers": [{
+            "id": PROVIDER,
+            "label": LABEL,
+            "model": _read(env, "OLLAMA_MODEL") or None,
+            "default_model": DEFAULT_MODEL,
+            "base_url": _read(env, "OLLAMA_BASE_URL") or None,
+            "default_base_url": DEFAULT_BASE_URL,
+        }],
+    }
 
 
-def save_settings(provider: Optional[str], api_key: Optional[str] = None,
-                  model: Optional[str] = None, base_url: Optional[str] = None) -> dict:
-    """
-    Choose the provider (None = AI off) and update its settings in backend/.env.
-    api_key: None keeps the saved key, "" removes it. model / base_url: "" goes back to the default.
-    """
+def save_settings(provider: Optional[str], model: Optional[str] = None, base_url: Optional[str] = None) -> dict:
+    """Turn AI on ('ollama') or off (None). model / base_url: "" goes back to the default."""
+    if base_url:
+        _local_base(base_url)
+    if model and _is_cloud(model):
+        raise AIError(CLOUD_MODEL)
     ENV_PATH.touch(exist_ok=True)
     path = str(ENV_PATH)
 
@@ -156,150 +129,91 @@ def save_settings(provider: Optional[str], api_key: Optional[str] = None,
 
     put("AI_PROVIDER", provider or "none")
     if provider:
-        if api_key is not None:
-            put(_var(provider, "API_KEY"), api_key.strip())
         if model is not None:
-            put(_var(provider, "MODEL"), model.strip())
+            put("OLLAMA_MODEL", model.strip())
         if base_url is not None:
-            put(_var(provider, "BASE_URL"), base_url.strip())
+            put("OLLAMA_BASE_URL", base_url.strip())
     return settings_view()
 
 
-# ---------- HTTP providers (DeepSeek, OpenAI, Ollama) ----------
-
-def _post(url: str, body: dict, api_key: str, timeout: int, label: str) -> dict:
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+def _call(base_url: str, path: str, body: Optional[dict] = None, timeout: int = 5) -> dict:
+    """The one place the app makes a request: Ollama, on this computer"""
+    request = urllib.request.Request(
+        _local_base(base_url) + path,
+        data=None if body is None else json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _opener.open(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="replace")[:300]
-        logger.error(f"{label} HTTP {e.code}: {detail}")
+        logger.error(f"Ollama HTTP {e.code}")
         try:
-            reason = json.loads(detail).get("error")  # Ollama explains itself
+            reason = json.loads(e.read().decode("utf-8", errors="replace")).get("error")  # Ollama explains itself
         except (ValueError, AttributeError):
             reason = None
-        messages = {
-            401: f"{label} rejected the API key. Check it in Settings → AI.",
-            402: f"Your {label} account has insufficient balance.",
-            404: f"{label} doesn't know that model. Check the model name in Settings → AI.",
-            429: f"{label} rate limit hit. Try again in a minute.",
-        }
-        fallback = f"{label}: {reason}" if isinstance(reason, str) else f"{label} returned HTTP {e.code}."
-        raise AIError(messages.get(e.code, fallback)) from e
-    except (urllib.error.URLError, TimeoutError) as e:
-        raise AIError(f"Couldn't reach {label} ({getattr(e, 'reason', e)}).") from e
+        if e.code == 404:
+            raise AIError("Ollama doesn't have that model. Check the model name in Settings → AI.") from None
+        raise AIError(f"Ollama: {reason}" if isinstance(reason, str) else f"Ollama returned HTTP {e.code}.") from None
+    except (OSError, ValueError) as e:  # URLError and timeouts are OSErrors
+        raise AIError("Ollama isn't running on your computer. Start it, then try again.") from e
 
 
-def parse_json(content: str, label: str) -> dict:
+def ollama_models(base_url: Optional[str] = None) -> list:
+    """Models installed in Ollama that run on this computer"""
+    data = _call(base_url or get_config(provider=PROVIDER)["base_url"], "/api/tags")
+    return sorted(m["name"] for m in data.get("models", []) if m.get("name") and not _is_cloud(m["name"], m))
+
+
+def _parse_json(content: str) -> dict:
     text = content.strip()
     if text.startswith("```"):
         text = text.strip("`")
         text = text[text.find("{"):]
     try:
         return json.loads(text)
-    except json.JSONDecodeError as e:
-        logger.error(f"{label} returned non-JSON content: {content[:300]}")
-        raise AIError(f"{label} returned an unreadable response. Try again.") from e
+    except json.JSONDecodeError:
+        logger.error("Ollama returned something that isn't JSON")
+        raise AIError("Ollama returned an unreadable response. Try again.") from None
 
 
-async def _openai_chat_json(config: dict, system: str, user: str, max_tokens: int, timeout: int) -> dict:
+async def chat_json(system: str, user: str, max_tokens: int = 2000, timeout: int = 90,
+                    schema: Optional[dict] = None, config: Optional[dict] = None) -> dict:
+    """
+    Send one request and return the reply as a JSON object. The reply is held to `schema`
+    (JSON Schema); the prompt must describe the shape too. `config` defaults to get_config().
+    """
+    config = config or get_config()
+    if config["provider"] is None:
+        raise AIError("AI is off. Turn it on in Settings → AI.")
+
+    # Only a model listed as installed here gets the data; the list leaves cloud models out
+    installed = await asyncio.to_thread(ollama_models, config["base_url"])
+    model = config["model"]
+    if model not in installed and f"{model}:latest" not in installed:
+        raise AIError(CLOUD_MODEL if _is_cloud(model) else "Ollama doesn't have that model. Check the model name in Settings → AI.")
+
     body = {
-        "model": config["model"],
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        "response_format": {"type": "json_object"},
-    }
-    if config["provider"] == "openai":
-        # Newer OpenAI models take max_completion_tokens and only their default temperature, and
-        # reasoning ones think first out of the same allowance
-        body["max_completion_tokens"] = max(max_tokens * 4, 4000)
-    else:
-        body["max_tokens"] = max_tokens
-        body["temperature"] = 0.3
-    data = await asyncio.to_thread(
-        _post, f"{config['base_url']}/chat/completions", body, config["api_key"], timeout, config["label"]
-    )
-    try:
-        choice = data["choices"][0]
-        content = choice["message"]["content"] or ""
-    except (KeyError, IndexError, TypeError) as e:
-        raise AIError(f"{config['label']} returned an unexpected response.") from e
-    if not content.strip() and choice.get("finish_reason") == "length":
-        raise AIError("The model ran out of room before answering (it may be a slow thinking model). Try another model.")
-    return parse_json(content, config["label"])
-
-
-def ollama_models(base_url: Optional[str] = None) -> list:
-    """Models installed in Ollama"""
-    base = _ollama_base(base_url or get_config("ollama")["base_url"])
-    try:
-        with urllib.request.urlopen(f"{base}/api/tags", timeout=5) as response:
-            data = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, ValueError) as e:
-        raise AIError("Ollama isn't running on your computer. Start it, then try again.") from e
-    return sorted(m["name"] for m in data.get("models", []) if m.get("name"))
-
-def _ollama_base(base_url: str) -> str:
-    base = base_url.rstrip("/")
-    return base[:-3] if base.endswith("/v1") else base  # the OpenAI-style address works too
-
-
-async def _ollama_chat_json(config: dict, system: str, user: str, max_tokens: int, timeout: int,
-                            schema: Optional[dict]) -> dict:
-    """Ollama's own chat API: thinking off (thinking models would spend the answer's room on it)
-    and the reply held to the schema"""
-    body = {
-        "model": config["model"],
+        "model": model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
         "stream": False,
-        "think": False,
+        "think": False,  # thinking models would spend the answer's room on it
         "format": schema or "json",
         "options": {"temperature": 0.3, "num_predict": max(max_tokens * 2, 1000)},
     }
-    # Local models can be slow on a laptop, so allow longer than the cloud providers
-    data = await asyncio.to_thread(
-        _post, f"{_ollama_base(config['base_url'])}/api/chat", body, "", max(timeout, 300), config["label"]
-    )
+    # Local models can be slow on a laptop
+    data = await asyncio.to_thread(_call, config["base_url"], "/api/chat", body, max(timeout, 300))
     content = (data.get("message") or {}).get("content") or ""
     if not content.strip():
         raise AIError("Ollama returned an empty answer. Try another model.")
-    return parse_json(content, config["label"])
-
-
-# ---------- entry point ----------
-
-async def chat_json(system: str, user: str, max_tokens: int = 2000, timeout: int = 90,
-                    schema: Optional[dict] = None, config: Optional[dict] = None) -> dict:
-    """
-    Send one request and return the reply as a JSON object. `schema` (JSON Schema for the
-    reply) is enforced where the provider supports it; the prompt must describe the shape too.
-    `config` defaults to the active provider (get_config()).
-    """
-    config = config or get_config()
-    if config["provider"] is None:
-        raise AIError("AI is off. Choose a provider in Settings → AI.")
-    if config["needs_key"] and not config["api_key"]:
-        raise AIError(f"Add your {config['label']} API key in Settings → AI.")
-
-    if config["kind"] == "anthropic":
-        from .anthropic_provider import chat_json as anthropic_chat_json
-        return await anthropic_chat_json(config, system, user, max_tokens, timeout, schema)
-    if config["kind"] == "ollama":
-        return await _ollama_chat_json(config, system, user, max_tokens, timeout, schema)
-    return await _openai_chat_json(config, system, user, max_tokens, timeout)
+    return _parse_json(content)
 
 
 async def test_connection(config: dict) -> dict:
-    """A tiny request to check the key and model work"""
+    """A tiny request to check the model works"""
     result = await chat_json(
         'Reply with the JSON object {"ok": true}.',
         "Connection test.",
@@ -309,5 +223,5 @@ async def test_connection(config: dict) -> dict:
         config=config,
     )
     if result.get("ok") is not True:
-        raise AIError(f"{config['label']} answered, but not as expected. Try another model.")
+        raise AIError("Ollama answered, but not as expected. Try another model.")
     return {"ok": True, "provider": config["provider"], "model": config["model"]}

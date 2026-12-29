@@ -13,10 +13,17 @@ Instead, build a **fake statement in the same layout**: the same header rows, co
 1. The screens send the file to `/upload-stream` (or `/upload`) in `backend/app/main.py`.
 2. `read_statement` in `parser/readers.py` reads the start of the file (the first PDF page, or the first Excel rows) and asks each reader in `READERS` whether it recognises it. A file no reader recognises is refused with a message saying what RupeeTrail can read, before anything is saved.
 3. The reader returns a list of transactions (below), and for a bank statement, what it covers: the account and the statement's dates (`Coverage`, from the header).
-4. `import_statement` in `database.py` saves them, skipping any already there. A UPI payment's identity is its **UPI ID** and direction; any other transaction's is its **date, amount and merchant**. So the same statement imported twice adds nothing, and a payment in both a bank statement and a GPay statement is kept once (the bank's row wins).
+4. `import_statement` in `database.py` saves them, skipping any already there. A UPI payment's identity is its **UPI ID** and direction; any other transaction's is its **account, date, direction, amount and the balance after it** (the merchant, for statements without balances), and equal rows in one statement stay separate. So the same statement imported twice adds nothing, and a payment in both a bank statement and a GPay statement is kept once (the bank's row wins).
 5. The file is deleted (unless the user keeps copies), and the screens reload.
 
 A new bank means a new extract function and a `Reader` entry in `READERS`: its file types, and a `detect` function that recognises the bank's statements. `detect` gets the start of the file as lowercase text with all spaces removed, so `Withdrawal Amt.` and `WithdrawalAmt.` both arrive as `withdrawalamt.`; the table's column names are usually enough. Make it specific enough not to claim another bank's statements.
+
+A PDF reader's extract function also takes `password=` and passes it to `pdfplumber.open`. Never log it, or any text from the statement.
+
+Two optional functions make a bank statement safer to rely on:
+
+- `summary`: the opening and closing balances the statement prints, as a `Summary`. `balance.py` checks the rows against them and warns when they don't add up.
+- `Coverage(..., kind='card')` for a credit card statement, so that `transfers.py` can match its bill payments and keep them out of spending.
 
 Two more fields matter if the bank's statements are to sit alongside GPay's:
 
@@ -31,9 +38,9 @@ A list of dicts, one per transaction, oldest or newest first (order doesn't matt
 |---|---|---|
 | `date` | `str` | `YYYY-MM-DD`, the transaction date (not the value date) |
 | `narration` | `str` | The bank's description, whitespace collapsed to single spaces, lines of a multi-line description joined |
-| `amount` | `float` | Always positive |
+| `amount` | number | Rupees, always positive; converted to whole paise when saved |
 | `txn_type` | `str` | `'debit'` (money out) or `'credit'` (money in) |
-| `balance` | `float` or `None` | The closing balance after this row, if the statement has one |
+| `balance` | number or `None` | The closing balance after this row, if the statement has one |
 | `ref_no` | `str` | Cheque or reference number, `''` if none |
 | `merchant` | `str` | From `extract_merchant_name(narration)` |
 | `category` | `str` | From `categorize_transaction(...)` |
@@ -75,7 +82,7 @@ Starting points, **not checked against real statements** (compiled from public f
 | Canara | Description | Withdraws / Deposit | `01-09-2026` |
 | IDFC FIRST | Particulars | Debit / Credit | `01-Sep-2026` |
 
-**Descriptions** are the hard part, and where most of the value is. `extract_merchant_name` in `parser/merchant.py` knows HDFC's shapes (`UPI-NAME-HANDLE@BANK-IFSC-REF-NOTE`, `POS…`, `NEFT CR-…`, `ACHD-…`). Other banks write the same payment differently (SBI's `BY TRANSFER-UPI/CR/…`, for example), so a new bank usually needs its patterns added there, with examples in the tests. Look at a real statement to learn the shapes, then write the test cases with made-up names.
+**Descriptions** are the hard part, and where most of the value is. `extract_merchant_name` in `parser/merchant.py` knows HDFC's shapes (`UPI-NAME-HANDLE@BANK-IFSC-REF-NOTE`, `POS…`, `NEFT CR-…`, `ACHD-…`). Other banks write the same payment differently (SBI's `BY TRANSFER-UPI/CR/…`, for example), so a new bank usually needs its patterns added there, with examples in the tests. Run `tools/mask_layout.py --codes` on a real statement, yourself, to see the shapes with everything in them masked, then write the test cases with made-up names.
 
 **PDFs** depend on the exact layout, fonts and table lines of the bank's real PDF, so they can only be developed and tested against real statements. Start with Excel or CSV, which are far more reliable.
 

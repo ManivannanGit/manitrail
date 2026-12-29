@@ -103,7 +103,7 @@ def finish(temp_path: Path, original_name: str, ext: str, keep: bool):
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         target = UPLOAD_DIR / f"{stamp}_{_clean_stem(original_name)}.{ext}"
         temp_path.replace(target)
-        logger.info(f"Kept a copy of the statement at {target}")
+        logger.info("Kept a copy of the statement")
         return target
     temp_path.unlink(missing_ok=True)
     logger.info("Statement file deleted after reading")

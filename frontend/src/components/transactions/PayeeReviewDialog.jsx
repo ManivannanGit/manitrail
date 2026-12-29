@@ -54,7 +54,6 @@ function Change({ checked, onChange, label, children }) {
 
 function ReviewBody({ onClose }) {
   const { refreshAll } = useData();
-  const { status } = useInsight();
   const [review, setReview] = useState(null);
   const [ticks, setTicks] = useState({});
   const [busy, setBusy] = useState(null); // 'suggest' | 'apply' | 'dismiss'
@@ -135,7 +134,6 @@ function ReviewBody({ onClose }) {
   };
 
   const setTick = (name, key, value) => setTicks((current) => ({ ...current, [name]: { ...current[name], [key]: value } }));
-  const local = status?.provider === 'ollama';
 
   return (
     <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col">
@@ -155,16 +153,14 @@ function ReviewBody({ onClose }) {
           {busy === 'suggest' ? (
             <p role="status" className="flex items-center gap-2 text-[13px] text-ink-muted">
               <Loader2 className="size-4 animate-spin text-accent" aria-hidden="true" />
-              Reviewing payees… {local ? 'a local model takes a few seconds per 60 payees.' : 'usually under a minute.'}
+              Reviewing payees… a local model takes a few seconds per 60 payees.
             </p>
           ) : (
             review.pending > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-control bg-surface-2 px-4 py-3">
                 <p className="max-w-lg text-[13px] text-ink-muted">
                   <span className="font-semibold text-ink">{count(review.pending)} payees not reviewed yet.</span>{' '}
-                  {local
-                    ? 'Runs on your computer with Ollama.'
-                    : 'Sends their business names, current category, number of payments and average amount to your AI provider.'}{' '}
+                  Runs on your computer with Ollama.{' '}
                   {review.skipped_personal.count > 0 &&
                     `${count(review.skipped_personal.count)} payments to people are left out.`}
                 </p>

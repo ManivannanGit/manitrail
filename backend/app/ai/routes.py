@@ -44,20 +44,18 @@ def _ai_error(e: AIError):
     return HTTPException(status_code=502, detail=str(e))
 
 
-ProviderId = Literal["deepseek", "openai", "anthropic", "ollama"]
+ProviderId = Literal["ollama"]  # the only one: it runs on this computer
 BaseUrl = Field(None, max_length=300, pattern=r"^(https?://\S+)?$")
 
 
 class AISettings(BaseModel):
     provider: Optional[ProviderId] = None  # None = AI off
-    api_key: Optional[str] = Field(None, max_length=500)  # None keeps the saved key, "" removes it
-    model: Optional[str] = Field(None, max_length=100)  # "" = the provider's default
+    model: Optional[str] = Field(None, max_length=100)  # "" = the default
     base_url: Optional[str] = BaseUrl
 
 
 class AITest(BaseModel):
     provider: ProviderId
-    api_key: Optional[str] = Field(None, max_length=500)  # untyped = the saved key
     model: Optional[str] = Field(None, max_length=100)
     base_url: Optional[str] = BaseUrl
 
@@ -70,13 +68,16 @@ async def ai_status():
 
 @router.get("/settings")
 async def read_ai_settings():
-    """Providers, which one is on, and models; a saved key shows only as its last 4 characters"""
+    """Whether AI is on, the model and the address"""
     return settings_view()
 
 
 @router.put("/settings")
 async def update_ai_settings(body: AISettings):
-    return save_settings(body.provider, body.api_key, body.model, body.base_url)
+    try:
+        return save_settings(body.provider, body.model, body.base_url)
+    except AIError as e:
+        raise _ai_error(e)
 
 
 @router.get("/ollama/models")
@@ -90,8 +91,8 @@ async def list_ollama_models(base_url: Optional[str] = Query(None, max_length=30
 
 @router.post("/test")
 async def test_ai(body: AITest):
-    """Check a key and model with a tiny request, before or after saving them"""
-    config = get_config(body.provider, {"api_key": body.api_key, "model": body.model, "base_url": body.base_url})
+    """Check a model with a tiny request, before or after saving it"""
+    config = get_config({"model": body.model, "base_url": body.base_url}, provider=body.provider)
     try:
         return await test_connection(config)
     except AIError as e:

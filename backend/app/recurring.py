@@ -15,6 +15,7 @@ from typing import Dict, List
 
 from .database import get_connection
 from .payee_rules import rule_payee_name
+from .transfers import COUNTED
 
 # Categories whose bills vary in amount but still arrive on a fixed date
 FIXED_CATEGORIES = {"Loans & EMI", "Credit Cards", "Investments", "Software & AI", "Bills"}
@@ -77,10 +78,10 @@ def _next_expected(last_date: str, usual_day: int) -> str:
 def find_recurring() -> Dict:
     conn = get_connection()
     rows = [dict(r) for r in conn.execute(
-        """
-        SELECT id, date, merchant, narration, amount, category
+        f"""
+        SELECT id, date, merchant, narration, amount_paise / 100.0 AS amount, category
         FROM transactions
-        WHERE txn_type = 'debit' AND is_excluded = 0
+        WHERE txn_type = 'debit' AND {COUNTED}
         """
     ).fetchall()]
     # Clean payee names (rules, then the AI payee review), used for the shown name only

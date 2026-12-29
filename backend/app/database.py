@@ -4,17 +4,19 @@ Database Module
 SQLite database operations for RupeeTrail
 """
 
-import re
 import sqlite3
 import hashlib
 import logging
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
+from .money import in_rupees, to_paise, to_rupees
 from .storage import DATA_DIR, SAMPLE_DB_PATH, load_settings
+from .transfers import COUNTED, account_key, relink
 
 # The database lives in the data folder (see storage.py, RUPEETRAIL_DATA_DIR)
 DB_PATH = DATA_DIR / "expenses.db"
@@ -75,9 +77,9 @@ def init_db():
             date TEXT NOT NULL,
             merchant TEXT NOT NULL,
             narration TEXT NOT NULL,
-            amount REAL NOT NULL,
+            amount_paise INTEGER NOT NULL,
             txn_type TEXT NOT NULL,
-            balance REAL,
+            balance_paise INTEGER,
             category TEXT NOT NULL,
             is_excluded INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -125,6 +127,10 @@ def init_db():
         if column not in columns:
             cursor.execute(f"ALTER TABLE transactions ADD COLUMN {column} TEXT")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_upi_id ON transactions(upi_id)")
+    # Money moved between the user's own accounts, and the row that is its other half: see transfers.py
+    if 'transfer' not in columns:
+        cursor.execute("ALTER TABLE transactions ADD COLUMN transfer TEXT")
+        cursor.execute("ALTER TABLE transactions ADD COLUMN transfer_peer INTEGER")
 
     # What each imported bank statement covers: every transaction on `account` from
     # `start` to `end`. A GPay payment in that span that the bank statement doesn't have
@@ -139,6 +145,11 @@ def init_db():
             imported_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    # 'bank' or 'card', and whether the statement added up when it was imported (balance.py)
+    columns = {row['name'] for row in cursor.execute("PRAGMA table_info(statement_coverage)")}
+    if 'kind' not in columns:
+        cursor.execute("ALTER TABLE statement_coverage ADD COLUMN kind TEXT NOT NULL DEFAULT 'bank'")
+        cursor.execute("ALTER TABLE statement_coverage ADD COLUMN balance_check TEXT")
 
     # Key/value store: one-time data migrations, and the monthly savings target
     cursor.execute("""
@@ -210,7 +221,7 @@ def init_db():
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS budgets (
             category TEXT PRIMARY KEY,
-            monthly_limit REAL NOT NULL,
+            monthly_limit_paise INTEGER NOT NULL,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
@@ -243,92 +254,37 @@ def _initial_category_source(txn: Dict) -> str:
     return get_learned_source(txn['merchant'], txn['category']) or 'rule'
 
 
-def generate_transaction_hash(date: str, amount: float, merchant: str) -> str:
-    """
-    Generate unique hash for transaction deduplication
-
-    Args:
-        date: ISO format date (YYYY-MM-DD)
-        amount: Transaction amount
-        merchant: Merchant name
-
-    Returns:
-        MD5 hash string
-    """
-    key = f"{date}-{amount}-{merchant}"
-    return hashlib.md5(key.encode()).hexdigest()
-
-
-def insert_transaction(txn: Dict) -> bool:
-    """
-    Insert transaction with duplicate check
-
-    Args:
-        txn: Dictionary with transaction data
-            {
-                'date': 'YYYY-MM-DD',
-                'merchant': str,
-                'narration': str,
-                'amount': float,
-                'txn_type': 'debit' | 'credit',
-                'balance': float,
-                'category': str
-            }
-
-    Returns:
-        True if inserted, False if duplicate
-    """
-    conn = get_connection()
-    cursor = conn.cursor()
-
-    # Generate hash
-    txn_hash = generate_transaction_hash(
-        txn['date'],
-        txn['amount'],
-        txn['merchant']
-    )
-
-    try:
-        cursor.execute("""
-            INSERT INTO transactions
-            (hash, ref_no, date, merchant, narration, amount, txn_type, balance, category, is_savings_transfer, category_source)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            txn_hash,
-            txn.get('ref_no', ''),
-            txn['date'],
-            txn['merchant'],
-            txn['narration'],
-            txn['amount'],
-            txn['txn_type'],
-            txn.get('balance'),
-            txn['category'],
-            _initial_savings_flag(txn),
-            _initial_category_source(txn)
-        ))
-        conn.commit()
-        logger.debug(f"Inserted transaction: {txn['merchant']} - {txn['amount']}")
-        return True
-    except sqlite3.IntegrityError:
-        # Duplicate transaction
-        logger.debug(f"Duplicate transaction skipped: {txn['merchant']} - {txn['amount']}")
-        return False
-    finally:
-        conn.close()
-
-
 def upi_hash(upi_id: str, txn_type: str) -> str:
     return hashlib.md5(f"upi-{upi_id}-{txn_type}".encode()).hexdigest()
 
 
-def _row_hash(txn: Dict) -> str:
+def row_hash(account: Optional[str], date: str, txn_type: str, paise: int, balance_paise: Optional[int],
+             merchant: str, nth: int = 1) -> str:
     """
-    A row's identity for skipping duplicates. UPI payments use their UPI ID, so two equal
-    payments to one payee on one day stay two; other rows use date, amount and merchant.
+    Identity of a row without a UPI ID, for skipping duplicates
+
+    The balance after a row tells apart two equal payments on one day, and is the same in the
+    PDF and the Excel version of a statement. Statements without balances use the payee instead.
+    `nth` counts rows in one statement that are still alike: the second of two equal rows is a
+    second payment, but the same statement imported again has the same two.
     """
-    if txn.get('upi_id'):
-        return upi_hash(txn['upi_id'], txn['txn_type'])
-    return generate_transaction_hash(txn['date'], txn['amount'], txn['merchant'])
+    tail = f"balance-{balance_paise}" if balance_paise is not None else f"payee-{merchant}"
+    return hashlib.md5(f"row-{account or ''}-{date}-{txn_type}-{paise}-{tail}-{nth}".encode()).hexdigest()
+
+
+def _with_hashes(transactions: List[Dict]) -> List[Dict]:
+    """Copies of one statement's rows with their 'hash'"""
+    seen, out = Counter(), []
+    for txn in transactions:
+        if txn.get('upi_id'):
+            out.append({**txn, 'hash': upi_hash(txn['upi_id'], txn['txn_type'])})
+            continue
+        parts = (txn.get('account') or txn.get('source'), txn['date'], txn['txn_type'],
+                 to_paise(txn['amount']), to_paise(txn.get('balance')), txn['merchant'])
+        first = row_hash(*parts)
+        seen[first] += 1
+        out.append({**txn, 'hash': row_hash(*parts, nth=seen[first])})
+    return out
 
 
 def _insert(cursor, txn: Dict) -> bool:
@@ -336,18 +292,18 @@ def _insert(cursor, txn: Dict) -> bool:
     try:
         cursor.execute("""
             INSERT INTO transactions
-            (hash, ref_no, date, merchant, narration, amount, txn_type, balance, category,
+            (hash, ref_no, date, merchant, narration, amount_paise, txn_type, balance_paise, category,
              is_savings_transfer, category_source, source, upi_id, account)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
-            _row_hash(txn),
+            txn['hash'],
             txn.get('ref_no', ''),
             txn['date'],
             txn['merchant'],
             txn['narration'],
-            txn['amount'],
+            to_paise(txn['amount']),
             txn['txn_type'],
-            txn.get('balance'),
+            to_paise(txn.get('balance')),
             txn['category'],
             _initial_savings_flag(txn),
             _initial_category_source(txn),
@@ -377,18 +333,11 @@ def bulk_insert_transactions(transactions: List[Dict]) -> tuple[int, int]:
     try:
         with conn:
             cursor = conn.cursor()
-            saved = sum(_insert(cursor, txn) for txn in transactions)
+            saved = sum(_insert(cursor, txn) for txn in _with_hashes(transactions))
         logger.info(f"Bulk insert completed: {saved} saved, {len(transactions) - saved} duplicates")
         return saved, len(transactions) - saved
     finally:
         conn.close()
-
-
-def _account_key(account: Optional[str]) -> Optional[tuple]:
-    """'HDFC Bank 6722' -> ('hdfc', '6722'): the bank's first word and the last 4 digits"""
-    digits = re.sub(r'\D', '', account or '')
-    words = (account or '').split()
-    return (words[0].lower(), digits[-4:]) if words and len(digits) >= 4 else None
 
 
 def _same_payment(cursor, txn: Dict, gpay: bool) -> Optional[sqlite3.Row]:
@@ -400,10 +349,10 @@ def _same_payment(cursor, txn: Dict, gpay: bool) -> Optional[sqlite3.Row]:
         return None
     return cursor.execute(f"""
         SELECT * FROM transactions
-        WHERE upi_id = ? AND txn_type = ? AND ABS(amount - ?) < 0.005
+        WHERE upi_id = ? AND txn_type = ? AND amount_paise = ?
           AND source {'=' if gpay else 'IS NOT'} 'gpay'
         LIMIT 1
-    """, (txn['upi_id'], txn['txn_type'], txn['amount'])).fetchone()
+    """, (txn['upi_id'], txn['txn_type'], to_paise(txn['amount']))).fetchone()
 
 
 def _take_over(cursor, gpay_row: sqlite3.Row, txn: Dict) -> bool:
@@ -419,13 +368,13 @@ def _take_over(cursor, gpay_row: sqlite3.Row, txn: Dict) -> bool:
     try:
         cursor.execute("""
             UPDATE transactions SET
-                hash = ?, ref_no = ?, date = ?, merchant = ?, narration = ?, balance = ?,
+                hash = ?, ref_no = ?, date = ?, merchant = ?, narration = ?, balance_paise = ?,
                 source = ?, upi_id = ?, account = ?, category = ?, category_source = ?,
                 is_savings_transfer = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         """, (
-            _row_hash(txn), txn.get('ref_no', ''), txn['date'], txn['merchant'], txn['narration'],
-            txn.get('balance'), txn.get('source'), txn.get('upi_id'), txn.get('account'),
+            txn['hash'], txn.get('ref_no', ''), txn['date'], txn['merchant'], txn['narration'],
+            to_paise(txn.get('balance')), txn.get('source'), txn.get('upi_id'), txn.get('account'),
             category,
             gpay_row['category_source'] if keep_category else _initial_category_source(txn),
             gpay_row['is_savings_transfer'] if keep_category else _initial_savings_flag(txn),
@@ -445,13 +394,14 @@ def _delete_rows(cursor, ids: List[int]):
 
 def _covered(txn: Dict, coverage: List[sqlite3.Row]) -> bool:
     """Whether an imported bank statement covers this row's account and date"""
-    key = _account_key(txn.get('account'))
+    key = account_key(txn.get('account'))
     return key is not None and any(
-        _account_key(c['account']) == key and c['start'] <= txn['date'] <= c['end'] for c in coverage
+        account_key(c['account']) == key and c['start'] <= txn['date'] <= c['end'] for c in coverage
     )
 
 
-def import_statement(transactions: List[Dict], coverage=None, source: Optional[str] = None) -> Dict[str, int]:
+def import_statement(transactions: List[Dict], coverage=None, source: Optional[str] = None,
+                     balance_check: Optional[str] = None) -> Dict[str, int]:
     """
     Save a statement's rows, keeping each payment once across bank and GPay statements
 
@@ -466,8 +416,12 @@ def import_statement(transactions: List[Dict], coverage=None, source: Optional[s
     - nor is one on an account and date a bank statement covers but doesn't have
       ('not_in_bank_statement')
 
-    Returns counts: saved, duplicates, replaced, removed, in_bank_statement, not_in_bank_statement
+    Then money moved between the user's own accounts is found again over everything (transfers.py).
+
+    Returns counts: saved, duplicates, replaced, removed, in_bank_statement, not_in_bank_statement,
+    and transfers and maybe_transfers over all rows
     """
+    transactions = _with_hashes(transactions)
     counts = dict(saved=0, duplicates=0, replaced=0, removed=0, in_bank_statement=0, not_in_bank_statement=0)
     conn = get_connection()
     try:
@@ -485,20 +439,20 @@ def import_statement(transactions: List[Dict], coverage=None, source: Optional[s
                     else:
                         counts['duplicates'] += 1
 
-                key = _account_key(coverage.account)
+                key = account_key(coverage.account)
                 orphans = [
                     row['id'] for row in cursor.execute(
                         "SELECT id, account FROM transactions WHERE source = 'gpay' AND date BETWEEN ? AND ?",
                         (coverage.start, coverage.end),
                     ).fetchall()
-                    if _account_key(row['account']) == key
+                    if account_key(row['account']) == key
                 ]
                 _delete_rows(cursor, orphans)
                 counts['removed'] = len(orphans)
 
                 cursor.execute(
-                    "INSERT INTO statement_coverage (account, source, start, end) VALUES (?, ?, ?, ?)",
-                    (coverage.account, source or '', coverage.start, coverage.end),
+                    "INSERT INTO statement_coverage (account, source, start, end, kind, balance_check) VALUES (?, ?, ?, ?, ?, ?)",
+                    (coverage.account, source or '', coverage.start, coverage.end, coverage.kind, balance_check),
                 )
             else:
                 covered_spans = cursor.execute("SELECT account, start, end FROM statement_coverage").fetchall()
@@ -511,6 +465,7 @@ def import_statement(transactions: List[Dict], coverage=None, source: Optional[s
                         counts['saved'] += 1
                     else:
                         counts['duplicates'] += 1
+            counts.update(relink(cursor))
         logger.info(f"Imported statement: {counts}")
         return counts
     finally:
@@ -532,7 +487,8 @@ def get_transactions(
         category: Category name
         limit: Max results
         offset: Pagination offset
-        include_excluded: If True, include excluded transactions (default: False)
+        include_excluded: If True, include rows left out of totals: excluded ones and
+            transfers between the user's own accounts (default: False)
 
     Returns:
         List of transaction dictionaries
@@ -546,7 +502,7 @@ def get_transactions(
         LEFT JOIN payee_names p ON p.merchant = t.merchant
         WHERE 1=1"""
     if not include_excluded:
-        query += " AND t.is_excluded = 0"
+        query += f" AND {COUNTED}"
     params = []
 
     if month:
@@ -561,7 +517,7 @@ def get_transactions(
     params.extend([limit, offset])
 
     cursor.execute(query, params)
-    rows = [dict(row) for row in cursor.fetchall()]
+    rows = [in_rupees(row) for row in cursor.fetchall()]
     conn.close()
 
     # Salary credits and loan EMIs are named by rules, over any saved name
@@ -593,14 +549,14 @@ def get_summary(month: str) -> List[Dict]:
     cursor = conn.cursor()
 
     # Get category totals
-    cursor.execute("""
+    cursor.execute(f"""
         SELECT
             category,
-            SUM(amount) as total,
+            SUM(amount_paise) as total,
             COUNT(*) as count
         FROM transactions
         WHERE strftime('%Y-%m', date) = ?
-        AND txn_type = 'debit'
+        AND txn_type = 'debit' AND is_savings_transfer = 0 AND {COUNTED}
         GROUP BY category
         ORDER BY total DESC
     """, (month,))
@@ -614,7 +570,7 @@ def get_summary(month: str) -> List[Dict]:
     for row in rows:
         result.append({
             'category': row['category'],
-            'total': row['total'],
+            'total': to_rupees(row['total']),
             'count': row['count'],
             'percentage': (row['total'] / total_spending * 100) if total_spending > 0 else 0
         })
@@ -707,7 +663,6 @@ def add_merchant_alias(merchant: str, alias: str, category: Optional[str] = None
 
     conn.commit()
     conn.close()
-    logger.info(f"Added alias: {merchant} -> {alias}")
     return True
 
 
@@ -751,7 +706,7 @@ def get_transaction_by_id(txn_id: int) -> Optional[Dict]:
     row = cursor.fetchone()
     conn.close()
 
-    return dict(row) if row else None
+    return in_rupees(row) if row else None
 
 
 def get_transactions_by_merchant(merchant: str, exclude_id: Optional[int] = None) -> List[Dict]:
@@ -797,8 +752,6 @@ def get_transactions_by_merchant(merchant: str, exclude_id: Optional[int] = None
 
     fuzzy_pattern = ' '.join(base_words) + '%'
 
-    logger.debug(f"Fuzzy matching: '{merchant}' -> pattern '{fuzzy_pattern}'")
-
     if exclude_id:
         cursor.execute("""
             SELECT * FROM transactions
@@ -816,7 +769,7 @@ def get_transactions_by_merchant(merchant: str, exclude_id: Optional[int] = None
     conn.close()
 
     logger.debug(f"Fuzzy match found {len(rows)} similar transactions")
-    return [dict(row) for row in rows]
+    return [in_rupees(row) for row in rows]
 
 
 def bulk_update_categories(transaction_ids: List[int], category: str, source: str = 'manual') -> int:
@@ -855,7 +808,7 @@ def bulk_update_categories(transaction_ids: List[int], category: str, source: st
 
     except Exception as e:
         conn.rollback()
-        logger.error(f"Bulk update failed: {e}")
+        logger.error(f"Bulk update failed: {type(e).__name__}")
         raise
     finally:
         conn.close()
@@ -918,8 +871,8 @@ def get_budgets() -> Dict:
     conn = get_connection()
     try:
         limits = {
-            row['category']: row['monthly_limit']
-            for row in conn.execute("SELECT category, monthly_limit FROM budgets ORDER BY category")
+            row['category']: to_rupees(row['monthly_limit_paise'])
+            for row in conn.execute("SELECT category, monthly_limit_paise FROM budgets ORDER BY category")
         }
         row = conn.execute("SELECT value FROM app_meta WHERE key = ?", (SAVINGS_TARGET_KEY,)).fetchone()
         return {"limits": limits, "savings_target": float(row['value']) if row else None}
@@ -937,8 +890,8 @@ def save_budgets(limits: Dict[str, float], savings_target: Optional[float]) -> D
         with conn:
             conn.execute("DELETE FROM budgets")
             conn.executemany(
-                "INSERT INTO budgets (category, monthly_limit) VALUES (?, ?)",
-                [(name, amount) for name, amount in limits.items() if amount and amount > 0],
+                "INSERT INTO budgets (category, monthly_limit_paise) VALUES (?, ?)",
+                [(name, to_paise(amount)) for name, amount in limits.items() if amount and amount > 0],
             )
             if savings_target and savings_target > 0:
                 conn.execute(

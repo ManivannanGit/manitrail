@@ -23,6 +23,9 @@ class Transaction(BaseModel):
     is_excluded: int = 0  # 0 = included, 1 = excluded
     is_savings_transfer: int = 0  # 0 = not savings, 1 = savings
     category_source: str = 'rule'  # who set the category: 'rule', 'manual' or 'ai'
+    transfer: Optional[str] = None  # between own accounts: 'auto', 'manual', 'maybe', 'no' (transfers.py)
+    transfer_peer: Optional[int] = None  # id of the transfer's other half
+    account: Optional[str] = None  # 'HDFC Bank 6722'
     display_name: Optional[str] = None  # clean payee name, when set (payee_names)
     created_at: str
     updated_at: str
@@ -59,6 +62,9 @@ class UploadResponse(BaseModel):
     removed: int = Field(0, description="GPay rows this bank statement doesn't have, removed")
     in_bank_statement: int = Field(0, description="GPay payments already in a bank statement, skipped")
     not_in_bank_statement: int = Field(0, description="GPay payments on dates a bank statement covers but doesn't have, skipped")
+    transfers: int = Field(0, description="Rows now known to move money between the user's own accounts")
+    maybe_transfers: int = Field(0, description="Rows that may be such transfers, for the user to check")
+    balance: dict = Field(default_factory=dict, description="Whether the statement adds up (balance.py)")
     source: str = Field('', description="Which reader read it: 'hdfc', 'gpay'")
     message: str = Field(..., description="Success message")
 

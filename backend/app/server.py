@@ -13,12 +13,23 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .main import app as api, startup_event
+from .security import CONTENT_POLICY, LocalOnly
 from .storage import APP_DIR
 
 DIST_DIR = (APP_DIR / "frontend" / "dist").resolve()
 
 app = FastAPI(title="RupeeTrail", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/api", api)
+app.add_middleware(LocalOnly)
+
+
+@app.middleware("http")
+async def browser_rules(request, call_next):
+    response = await call_next(request)
+    response.headers["Content-Security-Policy"] = CONTENT_POLICY
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.on_event("startup")

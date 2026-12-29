@@ -10,7 +10,7 @@ import time
 import asyncio
 from pathlib import Path
 from typing import Optional, List
-from fastapi import FastAPI, File, UploadFile, HTTPException, Query
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from datetime import datetime
@@ -25,15 +25,18 @@ from .models import (
     UploadResponse, CategorySummary, ErrorResponse
 )
 from .database import (
-    init_db, insert_transaction, import_statement, get_transactions, get_summary,
+    init_db, import_statement, get_transactions, get_summary,
     update_transaction, add_merchant_alias, get_transaction_by_id,
     get_category_suggestions, get_transactions_by_merchant, bulk_update_categories, get_connection,
     get_budgets, save_budgets, sample_active
 )
-from .parser.readers import read_statement, UnrecognisedStatement
+from .parser.readers import read_statement, PasswordNeeded, UnrecognisedStatement
 from .categorizer.learning import learn_merchant_category, get_learning_stats
 from .migrations import run_migrations
+from .money import in_rupees
 from .recurring import find_recurring
+from .security import LocalOnly
+from .transfers import set_transfer
 from .ai.routes import router as ai_router
 
 # Configure logging
@@ -43,12 +46,17 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+# At DEBUG these write out the text of the PDF they're reading, and form data as it arrives
+for _name in ("pdfminer", "pdfplumber", "python_multipart", "multipart"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 # Initialize FastAPI app
 app = FastAPI(
     title="RupeeTrail API",
     description="Local-first money tracking from Indian bank statements",
-    version=__version__
+    version=__version__,
+    # FastAPI's documentation pages load their scripts from a CDN
+    docs_url=None, redoc_url=None, openapi_url=None,
 )
 
 # CORS: only the local frontend may read the API. A wildcard would let any
@@ -63,6 +71,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# CORS only hides replies from other websites; this refuses their requests (security.py)
+app.add_middleware(LocalOnly, allowed_origins=ALLOWED_ORIGINS)
 
 app.include_router(ai_router)
 
@@ -152,12 +162,13 @@ async def replace_budgets(body: Budgets):
 
 
 @app.post("/upload", response_model=UploadResponse)
-async def upload_statement(file: UploadFile = File(...)):
+async def upload_statement(file: UploadFile = File(...), password: str = Form('')):
     """
     Upload a statement (PDF or Excel), recognise which kind it is and read it
 
     Args:
         file: Statement file - PDF (.pdf) or Excel (.xls, .xlsx)
+        password: For a locked PDF. Used once, in memory: never saved or logged
 
     Returns:
         Upload summary with counts
@@ -176,8 +187,6 @@ async def upload_statement(file: UploadFile = File(...)):
             detail="Invalid file format. Please upload a PDF or Excel file (.pdf, .xls, .xlsx)."
         )
 
-    logger.info(f"Receiving file: {file.filename}")
-
     # Written under a random name while it's read, then deleted or kept (storage.finish)
     temp_path = storage.incoming_path(file_ext)
     keep = storage.load_settings()["keep_statements"]
@@ -187,15 +196,13 @@ async def upload_statement(file: UploadFile = File(...)):
         with open(temp_path, 'wb') as f:
             f.write(contents)
 
-        logger.info(f"File saved to: {temp_path}")
-
         # Work out what kind of statement it is, then read it with that reader
         try:
-            statement = read_statement(str(temp_path), file_ext)
+            statement = read_statement(str(temp_path), file_ext, password=password)
         except UnrecognisedStatement as e:
             raise HTTPException(status_code=422, detail=str(e))
         except Exception as e:
-            logger.error(f"File parsing failed: {e}")
+            logger.error(f"File parsing failed: {type(e).__name__}")
             raise HTTPException(
                 status_code=422,
                 detail=f"Could not parse {file_ext.upper()} file: {str(e)}"
@@ -204,32 +211,36 @@ async def upload_statement(file: UploadFile = File(...)):
         # A real statement ends sample mode: it goes into the user's own database
         if sample_active():
             sample.clear()
-        counts = import_statement(statement.transactions, statement.coverage, statement.reader.source)
+        counts = import_statement(
+            statement.transactions, statement.coverage, statement.reader.source, statement.balance['status']
+        )
         imported = True
 
         return UploadResponse(
             total=len(statement.transactions),
             **counts,
             source=statement.reader.source,
+            balance=statement.balance,
             message=f"Successfully processed {file.filename}"
         )
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Upload failed: {e}")
+        logger.error(f"Upload failed: {type(e).__name__}")
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
     finally:
         storage.finish(temp_path, file.filename, file_ext, keep=keep and imported)
 
 
 @app.post("/upload-stream")
-async def upload_statement_stream(file: UploadFile = File(...)):
+async def upload_statement_stream(file: UploadFile = File(...), password: str = Form('')):
     """
     Upload a statement (PDF or Excel) with real-time progress streaming via SSE
 
     Args:
         file: Statement file - PDF (.pdf) or Excel (.xls, .xlsx)
+        password: For a locked PDF. Used once, in memory: never saved or logged
 
     Returns:
         Server-Sent Events stream with progress updates
@@ -321,7 +332,7 @@ async def upload_statement_stream(file: UploadFile = File(...)):
                     progress_queue.append(event_data)
 
                 # Work out what kind of statement it is and read it, in a thread
-                future = executor.submit(read_statement, str(temp_path), file_ext, callback_wrapper)
+                future = executor.submit(read_statement, str(temp_path), file_ext, callback_wrapper, password)
 
                 # Poll for progress updates
                 last_sent_count = 0
@@ -352,16 +363,16 @@ async def upload_statement_stream(file: UploadFile = File(...)):
             # A real statement ends sample mode: it goes into the user's own database
             if sample_active():
                 sample.clear()
-            counts = import_statement(transactions, statement.coverage, statement.reader.source)
+            counts = import_statement(transactions, statement.coverage, statement.reader.source, statement.balance['status'])
             imported = True
 
             # Send completion event
             elapsed = time.time() - start_time
-            yield f"data: {json.dumps({'stage': 'Complete!', 'page': progress_data['total_pages'], 'total_pages': progress_data['total_pages'], 'transactions': len(transactions), 'percent': 100, 'elapsed': round(elapsed, 1), 'eta': 0, **counts, 'source': statement.reader.source, 'filename': filename})}\n\n"
+            yield f"data: {json.dumps({'stage': 'Complete!', 'page': progress_data['total_pages'], 'total_pages': progress_data['total_pages'], 'transactions': len(transactions), 'percent': 100, 'elapsed': round(elapsed, 1), 'eta': 0, **counts, 'source': statement.reader.source, 'balance': statement.balance, 'filename': filename})}\n\n"
 
         except Exception as e:
-            logger.error(f"Upload failed: {e}")
-            yield f"data: {json.dumps({'error': str(e), 'stage': 'Error', 'percent': 0})}\n\n"
+            logger.error(f"Upload failed: {type(e).__name__}")
+            yield f"data: {json.dumps({'error': str(e), 'needs_password': isinstance(e, PasswordNeeded), 'stage': 'Error', 'percent': 0})}\n\n"
 
         finally:
             storage.finish(temp_path, filename, file_ext, keep=keep and imported)
@@ -407,7 +418,7 @@ async def list_transactions(
         )
         return transactions
     except Exception as e:
-        logger.error(f"Failed to get transactions: {e}")
+        logger.error(f"Failed to get transactions: {type(e).__name__}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -434,7 +445,7 @@ async def monthly_summary(month: str):
         summary = get_summary(month)
         return summary
     except Exception as e:
-        logger.error(f"Failed to get summary: {e}")
+        logger.error(f"Failed to get summary: {type(e).__name__}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -487,13 +498,10 @@ async def update_transaction_endpoint(
     similar_transactions = []
     if data.category and data.category != current['category']:
         merchant_name = data.merchant if data.merchant else current['merchant']
-        learn_result = learn_merchant_category(merchant_name, data.category)
-        if learn_result:
-            logger.info(f"🧠 Learned: '{merchant_name}' → '{data.category}'")
+        learn_merchant_category(merchant_name, data.category)
 
         # Find similar transactions from same merchant (excluding current one)
         similar_transactions = get_transactions_by_merchant(merchant_name, exclude_id=transaction_id)
-        logger.info(f"Found {len(similar_transactions)} similar transactions for '{merchant_name}'")
 
     # Get and return updated transaction
     updated = get_transaction_by_id(transaction_id)
@@ -542,7 +550,7 @@ async def bulk_update_transaction_categories(data: BulkUpdateRequest):
             "transaction_ids": data.transaction_ids
         }
     except Exception as e:
-        logger.error(f"Bulk update failed: {e}")
+        logger.error(f"Bulk update failed: {type(e).__name__}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -581,7 +589,7 @@ async def toggle_transaction_exclude(transaction_id: int, is_excluded: bool = Qu
         conn.close()
 
         if row:
-            updated = dict(row)
+            updated = in_rupees(row)
             action = "excluded" if is_excluded else "included"
             logger.info(f"Transaction {transaction_id} {action}")
             return {"transaction": updated, "message": f"Transaction {action} successfully"}
@@ -591,7 +599,7 @@ async def toggle_transaction_exclude(transaction_id: int, is_excluded: bool = Qu
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to toggle exclude: {e}")
+        logger.error(f"Failed to toggle exclude: {type(e).__name__}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -630,7 +638,7 @@ async def toggle_transaction_savings(transaction_id: int, is_savings: bool = Que
         conn.close()
 
         if row:
-            updated = dict(row)
+            updated = in_rupees(row)
             action = "marked as savings" if is_savings else "unmarked as savings"
             logger.info(f"Transaction {transaction_id} {action}")
             return {"transaction": updated, "message": f"Transaction {action} successfully"}
@@ -640,8 +648,22 @@ async def toggle_transaction_savings(transaction_id: int, is_savings: bool = Que
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to toggle savings: {e}")
+        logger.error(f"Failed to toggle savings: {type(e).__name__}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.patch("/transactions/{transaction_id}/transfer")
+async def mark_transfer(transaction_id: int, is_transfer: bool = Query(...)):
+    """Say whether a row only moved money between the user's own accounts (or paid a card bill)"""
+    conn = get_connection()
+    try:
+        with conn:
+            found = set_transfer(conn.cursor(), transaction_id, is_transfer)
+    finally:
+        conn.close()
+    if not found:
+        raise HTTPException(status_code=404, detail=f"Transaction {transaction_id} not found")
+    return {"transaction": get_transaction_by_id(transaction_id)}
 
 
 @app.post("/merchant-alias")
@@ -668,7 +690,7 @@ async def create_merchant_alias(data: MerchantAlias):
             raise HTTPException(status_code=500, detail="Failed to create alias")
 
     except Exception as e:
-        logger.error(f"Failed to create alias: {e}")
+        logger.error(f"Failed to create alias: {type(e).__name__}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -705,7 +727,7 @@ async def list_category_suggestions():
         suggestions = get_category_suggestions()
         return {"suggestions": suggestions}
     except Exception as e:
-        logger.error(f"Failed to get suggestions: {e}")
+        logger.error(f"Failed to get suggestions: {type(e).__name__}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -728,7 +750,7 @@ async def get_learning_statistics():
         stats = get_learning_stats()
         return stats
     except Exception as e:
-        logger.error(f"Failed to get learning stats: {e}")
+        logger.error(f"Failed to get learning stats: {type(e).__name__}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -746,7 +768,7 @@ async def clear_database():
         logger.info(f"Cleared {count} transactions from database")
         return {"message": f"Successfully cleared {count} transactions", "count": count}
     except Exception as e:
-        logger.error(f"Failed to clear database: {e}")
+        logger.error(f"Failed to clear database: {type(e).__name__}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -763,7 +785,7 @@ async def http_exception_handler(request, exc):
 @app.exception_handler(Exception)
 async def general_exception_handler(request, exc):
     """Handle general exceptions"""
-    logger.error(f"Unhandled exception: {exc}")
+    logger.error(f"Unhandled exception: {type(exc).__name__}")
     # This handler runs outside the CORS middleware, so add the header ourselves;
     # without it the browser hides the real error behind a generic "Network Error".
     # Only echo the origin back when it's one we allow.

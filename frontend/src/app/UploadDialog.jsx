@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, CheckCircle2, FileText, FileUp, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, FileText, FileUp, Lock, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose } from '@/components/ui/dialog';
 import { LightTrail, TrailIcon } from '@/components/brand/Route';
 import { uploadPDFWithProgress } from '@/services/api';
 import { pressable, spring } from '@/theme/motion';
+import { formatINR } from '@/lib/money';
 import { cn } from '@/lib/utils';
 import { useData } from './hooks';
 import StorageNote from './StorageNote';
@@ -115,6 +116,39 @@ function Progress({ stage, percent, details }) {
   );
 }
 
+const rupees = (v) => formatINR(v, { paise: true });
+const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+
+// Opening balance + money in − money out = closing balance: whether this statement does
+function BalanceCheck({ check }) {
+  if (!check || check.status === 'not_checked')
+    return <p className="text-[13px] text-ink-muted">This statement shows no balances, so its total couldn’t be checked.</p>;
+  if (check.status === 'ok')
+    return (
+      <p className="text-[13px] text-ink-muted">
+        {check.printed
+          ? `It adds up to the statement’s closing balance, ${rupees(check.closing)}.`
+          : `The balances follow on from row to row, ending at ${rupees(check.closing)}. Check that the first and last rows match your statement.`}
+      </p>
+    );
+  return (
+    <div role="alert" className="flex items-start gap-2 rounded-control border border-bad/30 bg-bad-soft px-3 py-2.5 text-[13px] text-bad">
+      <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+      <div className="flex flex-col gap-1">
+        <b className="font-semibold">This statement doesn’t add up. Some rows may be missing or misread.</b>
+        <span>
+          Opening {rupees(check.opening)} + in {rupees(check.credits)} − out {rupees(check.debits)} should give the closing balance,{' '}
+          {rupees(check.closing)}
+          {check.difference !== 0 && `, but is off by ${rupees(Math.abs(check.difference))}`}.
+        </span>
+        {check.breaks.length > 0 && (
+          <span>Look around {[...new Set(check.breaks.map((b) => shortDate(b.date)))].join(', ')}, where the balance jumps.</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function Result({ result }) {
   const rows = [
     ['Transactions found', result.total],
@@ -125,6 +159,7 @@ function Result({ result }) {
     result.notInBankStatement > 0 && ['Not in your bank statement, skipped', result.notInBankStatement],
     result.replaced > 0 && ['Replaced the GPay entry', result.replaced],
     result.removed > 0 && ['GPay entries not in this statement, removed', result.removed],
+    result.maybeTransfers > 0 && ['Possible transfers between your accounts, to check in Transactions', result.maybeTransfers],
   ].filter(Boolean);
   return (
     <div className="flex flex-col gap-3 rounded-card border border-good/30 bg-good-soft px-4 py-3.5">
@@ -140,6 +175,7 @@ function Result({ result }) {
           </div>
         ))}
       </dl>
+      <BalanceCheck check={result.balance} />
     </div>
   );
 }
@@ -152,11 +188,16 @@ export default function UploadDialog({ open, onOpenChange, initialFile = null })
   const [file, setFile] = useState(() => (initialFile && isStatementFile(initialFile) ? initialFile : null));
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(null);
+  // Asked for only when the file turns out to be locked; forgotten after each try
+  const [locked, setLocked] = useState(false);
+  const [password, setPassword] = useState('');
   const [result, setResult] = useState(null);
   const [error, setError] = useState(() => (initialFile && !isStatementFile(initialFile) ? UNSUPPORTED : null));
 
   const pickFile = (next) => {
     setResult(null);
+    setLocked(false);
+    setPassword('');
     if (isStatementFile(next)) {
       setFile(next);
       setError(null);
@@ -165,18 +206,22 @@ export default function UploadDialog({ open, onOpenChange, initialFile = null })
     }
   };
 
-  const upload = async () => {
+  const upload = async (e) => {
+    e?.preventDefault();
     setUploading(true);
     setError(null);
     setProgress({ stage: 'Starting…', percent: 0 });
     try {
-      const res = await uploadPDFWithProgress(file, (data) => setProgress(data));
+      const res = await uploadPDFWithProgress(file, (data) => setProgress(data), password);
       setResult(res);
+      setLocked(false);
       setFile(null);
       refreshAll();
     } catch (err) {
+      if (err.needsPassword) setLocked(true);
       setError(err.message || 'The import failed. Please try again.');
     } finally {
+      setPassword('');
       setUploading(false);
       setProgress(null);
     }
@@ -188,6 +233,8 @@ export default function UploadDialog({ open, onOpenChange, initialFile = null })
       setFile(null);
       setResult(null);
       setError(null);
+      setLocked(false);
+      setPassword('');
     }
     onOpenChange(next);
   };
@@ -227,7 +274,12 @@ export default function UploadDialog({ open, onOpenChange, initialFile = null })
                   {!uploading && (
                     <button
                       type="button"
-                      onClick={() => setFile(null)}
+                      onClick={() => {
+                        setFile(null);
+                        setLocked(false);
+                        setPassword('');
+                        setError(null);
+                      }}
                       className="rounded-control px-2 py-1 text-[13px] font-medium text-ink-muted transition-colors duration-fast hover:bg-surface-2 hover:text-ink"
                     >
                       Remove
@@ -237,15 +289,36 @@ export default function UploadDialog({ open, onOpenChange, initialFile = null })
                 {uploading ? (
                   <Progress stage={progress?.stage} percent={progress?.percent || 0} details={progress || {}} />
                 ) : (
-                  <motion.button
-                    type="button"
-                    onClick={upload}
-                    {...pressable}
-                    className="flex items-center justify-center gap-2 rounded-control bg-cta px-4 py-3 text-sm font-semibold text-cta-fg transition-colors duration-fast hover:bg-cta-hover"
-                  >
-                    <FileUp className="size-4" strokeWidth={2} aria-hidden="true" />
-                    Import statement
-                  </motion.button>
+                  <form onSubmit={upload} className="flex flex-col gap-4">
+                    {locked && (
+                      <label className="flex flex-col gap-1.5 text-sm">
+                        <span className="flex items-center gap-1.5 font-medium text-ink">
+                          <Lock className="size-3.5" strokeWidth={2} aria-hidden="true" />
+                          PDF password
+                        </span>
+                        <input
+                          type="password"
+                          autoFocus
+                          autoComplete="off"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          className="w-full rounded-control border border-line bg-surface px-3 py-2 text-ink outline-none transition-colors duration-fast focus:border-accent"
+                        />
+                        <span className="text-xs text-ink-faint">
+                          The password that opens this file, not your bank login. It’s used once and never saved.
+                        </span>
+                      </label>
+                    )}
+                    <motion.button
+                      type="submit"
+                      disabled={locked && !password}
+                      {...pressable}
+                      className="flex items-center justify-center gap-2 rounded-control bg-cta px-4 py-3 text-sm font-semibold text-cta-fg transition-colors duration-fast hover:bg-cta-hover disabled:opacity-60"
+                    >
+                      <FileUp className="size-4" strokeWidth={2} aria-hidden="true" />
+                      {locked ? 'Unlock and import' : 'Import statement'}
+                    </motion.button>
+                  </form>
                 )}
               </motion.div>
             )}

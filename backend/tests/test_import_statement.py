@@ -76,12 +76,13 @@ def test_bank_after_gpay(db):
     counts = db.import_statement([bank('100000000001', '2026-09-03', 250.0, 'Fresh Mart'),
                                   bank('100000000002', '2026-09-03', 90.0, 'Tea Stall')], SEPTEMBER, 'hdfc')
 
-    assert counts == dict(saved=1, duplicates=0, replaced=1, removed=1, in_bank_statement=0, not_in_bank_statement=0)
+    assert counts == dict(saved=1, duplicates=0, replaced=1, removed=1, in_bank_statement=0, not_in_bank_statement=0,
+                          transfers=0, maybe_transfers=0)
     stored = rows(db)
     assert set(stored) == {'100000000001', '100000000002', '100000000004'}
     replaced = stored['100000000001']
     assert replaced['id'] == first                                   # same row, so edits stay attached
-    assert (replaced['source'], replaced['date'], replaced['balance']) == ('hdfc', '2026-09-03', 10000.0)
+    assert (replaced['source'], replaced['date'], replaced['balance_paise']) == ('hdfc', '2026-09-03', 1000000)
     assert (replaced['category'], replaced['category_source']) == ('Food & Dining', 'manual')
 
 
@@ -127,7 +128,7 @@ def test_backfill_for_rows_imported_before_gpay(db):
             ('NEFT CR-EXMP0000001-ACME PVT LTD-SALARY', 'EXMPN12345678901'),
         ]):
             conn.execute(
-                "INSERT INTO transactions (hash, ref_no, date, merchant, narration, amount, txn_type, category) "
+                "INSERT INTO transactions (hash, ref_no, date, merchant, narration, amount_paise, txn_type, category) "
                 "VALUES (?, ?, '2026-09-02', 'x', ?, 1, 'debit', 'Other')", (f'h{i}', ref, narration))
         _backfill_upi_ids(conn.cursor())
     stored = conn.execute('SELECT hash, source, upi_id FROM transactions ORDER BY id').fetchall()

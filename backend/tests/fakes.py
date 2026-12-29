@@ -65,3 +65,46 @@ def _page_stream(lines, word_by_word):
 def _encode(text):
     raw = text.replace('₹', '\x80').encode('latin-1')
     return raw.replace(b'\\', b'\\\\').replace(b'(', b'\\(').replace(b')', b'\\)')
+
+
+# HDFC's PDF columns, as x positions
+_HDFC_X = (20, 65, 212, 315, 365, 445, 515)
+_HDFC_HEADER = ('Date', 'Narration', 'Chq./Ref.No.', 'ValueDt', 'WithdrawalAmt.', 'DepositAmt.', 'ClosingBalance')
+
+
+def hdfc_pdf(rows, account='50100000001234', period=('01/09/2026', '30/09/2026'), summary=None):
+    """
+    A made-up HDFC statement; rows are (date, narration, ref, withdrawal, deposit, balance) as text
+
+    summary: (opening, dr count, cr count, debits, credits, closing) for the box at the end
+    """
+    lines = [f'AccountNo : {account} SAVINGS', f'From : {period[0]} To : {period[1]}', list(zip(_HDFC_X, _HDFC_HEADER))]
+    for date, narration, ref, withdrawal, deposit, balance in rows:
+        cells = (date, narration, ref, date, withdrawal, deposit, balance)
+        lines.append([(x, text) for x, text in zip(_HDFC_X, cells) if text])
+    if summary:
+        lines += ['STATEMENTSUMMARY :-', 'OpeningBalance DrCount CrCount Debits Credits ClosingBal', ' '.join(summary)]
+    return text_pdf(lines)
+
+
+def locked(pdf: bytes, password: str) -> bytes:
+    import io
+    import warnings
+    from pypdf import PdfReader, PdfWriter
+    writer = PdfWriter()
+    writer.append(PdfReader(io.BytesIO(pdf)))
+    out = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')  # pypdf's ARC4 deprecation notice from cryptography
+        writer.encrypt(password)
+        writer.write(out)
+    return out.getvalue()
+
+
+def scan() -> bytes:
+    """A PDF that is only a picture"""
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new('RGB', (200, 280), 'white').save(out, 'PDF')
+    return out.getvalue()

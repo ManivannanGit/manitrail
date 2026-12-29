@@ -53,7 +53,7 @@ def extract_hdfc_transactions_excel(excel_path: str, progress_callback=None) -> 
     if not excel_path.exists():
         raise FileNotFoundError(f"Excel file not found: {excel_path}")
 
-    logger.info(f"Extracting transactions from Excel: {excel_path}")
+    logger.info("Reading an HDFC Excel file")
 
     try:
         # Report initial stage
@@ -89,7 +89,6 @@ def extract_hdfc_transactions_excel(excel_path: str, progress_callback=None) -> 
 
         # Extract column headers from header row
         headers = df.iloc[header_row_idx].tolist()
-        logger.debug(f"Headers: {headers}")
 
         # Map column indices (find which column is which)
         col_map = _map_columns(headers)
@@ -133,7 +132,7 @@ def extract_hdfc_transactions_excel(excel_path: str, progress_callback=None) -> 
                         progress_callback(1, 1, len(transactions), f"Extracted {len(transactions)} transactions...")
 
             except Exception as e:
-                logger.warning(f"Failed to parse row {row_idx}: {e}")
+                logger.warning(f"Failed to parse row {row_idx}: {type(e).__name__}")
                 continue
 
         # Report completion
@@ -144,7 +143,7 @@ def extract_hdfc_transactions_excel(excel_path: str, progress_callback=None) -> 
         return transactions
 
     except Exception as e:
-        logger.error(f"Failed to process Excel file: {e}")
+        logger.error(f"Failed to process Excel file: {type(e).__name__}")
         raise ValueError(f"Could not parse Excel file: {e}")
 
 
@@ -219,7 +218,7 @@ def _parse_excel_row(row, col_map: Dict[str, int]) -> Optional[Dict]:
     # Parse date
     date = _parse_excel_date(date_val)
     if not date:
-        logger.warning(f"Invalid date in row: {date_val}")
+        logger.warning("Row skipped: its date doesn't parse")
         return None
 
     # Parse amounts
@@ -320,11 +319,11 @@ def _parse_excel_date(date_val) -> Optional[str]:
                 dt = datetime(int(year), int(month), int(day))
                 return dt.strftime('%Y-%m-%d')
 
-        logger.warning(f"Unrecognized date format: {date_val}")
+        logger.warning("Unrecognised date format")
         return None
 
     except Exception as e:
-        logger.warning(f"Invalid date: {date_val} - {e}")
+        logger.warning("Invalid date")
         return None
 
 
@@ -363,7 +362,7 @@ def _parse_excel_amount(amount_val) -> Optional[float]:
         return value if value != 0 else None
 
     except ValueError as e:
-        logger.warning(f"Could not parse amount: {amount_val} - {e}")
+        logger.warning("Could not parse an amount")
         return None
 
 

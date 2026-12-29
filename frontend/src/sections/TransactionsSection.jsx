@@ -25,11 +25,12 @@ import {
   bulkUpdateCategories,
   getCategories,
   getTransactions,
+  markTransfer,
   toggleTransactionExclude,
   toggleTransactionSavings,
   updateTransaction,
 } from '@/services/api';
-import { SET_BY_OPTIONS, filterTransactions, sortTransactions, totals } from '@/lib/transactions';
+import { SET_BY_OPTIONS, filterTransactions, isTransfer, maybeTransfer, sortTransactions, totals } from '@/lib/transactions';
 import { formatINR, formatTxnAmount } from '@/lib/money';
 import { spring } from '@/theme/motion';
 import { cn } from '@/lib/utils';
@@ -55,6 +56,8 @@ const DIRECTIONS = [
   { value: 'all', label: 'Money in & out' },
   { value: 'out', label: 'Money out' },
   { value: 'in', label: 'Money in' },
+  { value: 'transfer', label: 'Own transfers' },
+  { value: 'maybe', label: 'Possible transfers' },
 ];
 // Desktop columns: tick, date, merchant + narration, category, amount
 const COLUMNS = 'grid-cols-[1.25rem_minmax(0,1fr)_auto] md:grid-cols-[1.25rem_4.5rem_minmax(0,1fr)_11rem_8rem]';
@@ -152,6 +155,8 @@ function Row({ t, checked, onCheck, onOpen, categories, onCategory }) {
           </button>
           {excluded && <Pill tone="neutral">Excluded</Pill>}
           {savings && <Pill tone="accent">Savings</Pill>}
+          {isTransfer(t) && <Pill tone="neutral">Own transfer</Pill>}
+          {maybeTransfer(t) && <Pill tone="warn">Transfer?</Pill>}
         </span>
         <span className="truncate font-mono text-[11px] text-ink-faint" title={t.narration}>
           {t.narration}
@@ -166,6 +171,7 @@ function Row({ t, checked, onCheck, onOpen, categories, onCategory }) {
         className={cn(
           'text-right text-sm font-semibold tabular-nums',
           t.txn_type === 'credit' ? 'text-good' : 'text-ink',
+          isTransfer(t) && 'text-ink-faint',
           excluded && 'text-ink-faint line-through decoration-1'
         )}
       >
@@ -371,6 +377,10 @@ export default function TransactionsSection() {
     await toggleTransactionSavings(t.id, value);
     await afterChange();
   });
+  const setTransfer = guarded(async (t, value) => {
+    await markTransfer(t.id, value);
+    await afterChange();
+  });
   const quiet = (fn) => (...args) => fn(...args).catch(() => {});
 
   // ← → move between pages, unless typing or a dialog is open
@@ -545,6 +555,8 @@ export default function TransactionsSection() {
         onCategory={changeCategory}
         onExclude={setExcluded}
         onSavings={setSavings}
+        onTransfer={setTransfer}
+        peer={rows.find((t) => t.id === open?.transfer_peer) || null}
       />
       <SimilarDialog offer={offer} onApply={bulkCategory} onClose={() => setOffer(null)} />
     </>

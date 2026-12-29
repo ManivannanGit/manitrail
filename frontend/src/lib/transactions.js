@@ -11,6 +11,19 @@ export const SET_BY_OPTIONS = [
   { value: 'ai', label: 'Set by AI' },
 ];
 
+// Money moved between the user's own accounts, or paid towards a card's bill: in the list, never in
+// totals (backend transfers.py). 'maybe' still counts until the user confirms it.
+export const isTransfer = (t) => t.transfer === 'auto' || t.transfer === 'manual';
+export const maybeTransfer = (t) => t.transfer === 'maybe';
+
+const DIRECTION_TESTS = {
+  all: () => true,
+  in: (t) => t.txn_type === 'credit',
+  out: (t) => t.txn_type === 'debit',
+  transfer: isTransfer,
+  maybe: maybeTransfer,
+};
+
 // Amount queries: ">2000", "<=500", "220". Returns a test for Math.abs(amount), or null when the
 // text isn't an amount query.
 export function amountTest(text) {
@@ -47,7 +60,7 @@ export function filterTransactions(list, { query, category, direction, setBy = '
     (t) =>
       (category === 'all' || (t.category || 'Other') === category) &&
       (setBy === 'all' || categorySource(t) === setBy) &&
-      (direction === 'all' || (direction === 'in' ? t.txn_type === 'credit' : t.txn_type === 'debit')) &&
+      DIRECTION_TESTS[direction](t) &&
       matchesSearch(t, query)
   );
 }
@@ -63,13 +76,13 @@ export function sortTransactions(list, by, order) {
   return [...list].sort((a, b) => sign * SORTERS[by](a, b));
 }
 
-// Money in / out for a list, leaving out excluded rows (as every other total in the app does).
+// Money in / out for a list, leaving out excluded rows and own transfers (as every other total in the app does).
 export function totals(list) {
   let moneyIn = 0;
   let moneyOut = 0;
   let uncategorised = 0;
   for (const t of list) {
-    if (t.is_excluded === 1) continue;
+    if (t.is_excluded === 1 || isTransfer(t)) continue;
     if (t.txn_type === 'credit') moneyIn += Math.abs(t.amount);
     else moneyOut += Math.abs(t.amount);
     if ((t.category || 'Other') === 'Other') uncategorised += 1;
